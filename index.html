@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#fbf6ef">
+<meta name="theme-color" content="#fdf1e0">
 <title>Imagine — Dites-le, Imagine le crée</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&display=swap">
@@ -96,6 +96,11 @@ nav.bar button[aria-current=page]{font-weight:700;color:var(--accentText)}
 .msg header{display:flex;justify-content:space-between;gap:10px;padding:0;font-size:13px;color:var(--muted)}.msg header b{color:var(--accentText);font-size:14px}
 .msg dl{margin:0;display:flex;flex-direction:column;gap:6px}.msg dt{font-size:12px;color:var(--muted)}.msg dd{margin:0;font-size:15px;white-space:pre-line;overflow-wrap:anywhere}
 .msg .act{display:flex;gap:8px;flex-wrap:wrap}.msg .act a,.msg .act button{min-height:44px;padding:0 16px;border-radius:14px;border:1px solid var(--border);background:var(--bg);color:var(--text);font:600 14px Inter,system-ui,sans-serif;text-decoration:none;display:flex;align-items:center}
+.magie{margin:20px 20px 0;display:flex;align-items:center;gap:14px;text-align:left;background:var(--surface);border:1.5px solid var(--accent);border-radius:20px;padding:14px 16px;color:var(--accentText);min-height:64px}.magie b{display:block;font-size:16px;color:var(--text)}.magie small{font-size:13px;color:var(--muted)}.magie svg{flex:none}
+.fil{padding:14px 20px 0;display:flex;flex-direction:column;gap:8px}.bul{max-width:86%;padding:11px 14px;border-radius:18px;font-size:15px;line-height:1.4;overflow-wrap:anywhere}.bul.ia{background:var(--surface);border:1px solid var(--border);align-self:flex-start;border-bottom-left-radius:6px}.bul.moi{background:var(--accent);color:var(--onAccent);align-self:flex-end;border-bottom-right-radius:6px}.bul.forte{font-weight:700;font-size:17px}.bul.pense{color:var(--muted)}
+.chips.grand .chip,.quest .chip{height:auto;min-height:44px;padding:8px 16px;border-radius:22px;font-size:15px;text-align:left}.chip[aria-pressed=true]{background:color-mix(in srgb,var(--accent) 12%,transparent)}
+.quest{border:1px solid var(--border)}.quest b{font-size:16px;line-height:1.35}.chip[aria-pressed=false]{opacity:1}
+.msg summary{min-height:40px;display:flex;align-items:center;gap:6px;cursor:pointer;font-size:14px}.pub{border-top:1px solid var(--border);padding:10px 0;display:flex;flex-direction:column;gap:8px}.pub p,.foot .pub p{margin:0;font-size:14px;text-align:left;color:var(--text);overflow-wrap:anywhere}
 .toast{position:fixed;left:16px;right:16px;bottom:calc(92px + env(safe-area-inset-bottom));z-index:30;margin:0 auto;max-width:420px;padding:12px 16px;border-radius:14px;background:var(--text);color:var(--bg);text-align:center;font-size:14px}
 .adr{display:flex;align-items:center;background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:0 14px;color:var(--muted);font-size:14px}
 .adr input{flex:1;min-width:0;border:0;background:transparent;color:var(--text);font:600 16px Inter,system-ui,sans-serif;height:48px;padding:0}
@@ -103,6 +108,40 @@ nav.bar button[aria-current=page]{font-weight:700;color:var(--accentText)}
 .foot .ok{font-size:15px;font-weight:700;color:var(--text)}.url{color:var(--accentText);font-weight:600;font-size:14px;text-align:center;overflow-wrap:anywhere;padding:6px 0}
 .pill.mid{justify-content:center;min-height:48px;padding:0 14px}.foot .go{flex:none}.card .go{flex:none}
 .hidden{display:none!important}
+/* ---------- Relief 3D : mêmes formes et mêmes polices, couleurs plus vives ---------- */
+:root{--bg:#fdf1e0;--bg2:#ffd9ae;--surface:#fffdf9;--border:#efcfa6;--text:#2b170a;--muted:#6a4a33;--faint:#7a573d;--accent:#cf470e;--accentText:#b03606;--stepBg:#ffe2c2;--haut:#e0560f;--bas:#bd3a06;--bord:#8a2803;--sol:#e7bd8c;--ombre:rgba(150,70,10,.22);--lueur:rgba(255,255,255,.95);--or:#ffb01f;--or2:#e07b00;--fruit:#c2255c;--fruit2:#7d1238}
+[data-theme=sombre]{--bg:#0c0b16;--bg2:#231a4d;--surface:#1b1a2b;--border:#37345a;--text:#f7f6ff;--muted:#b9b6d3;--faint:#a6a3c4;--accent:#c6f24e;--accentText:#cdf761;--stepBg:#2b2947;--haut:#dcff6e;--bas:#a9d72c;--bord:#6c8f10;--sol:#0a0914;--ombre:rgba(0,0,0,.55);--lueur:rgba(255,255,255,.10);--or:#ffd23f;--or2:#e08a00;--fruit:#9b6bff;--fruit2:#4a1fb8}
+[data-theme=minimal]{--bg:#f7f5ff;--bg2:#d9d1ff;--surface:#fff;--border:#d5cdf7;--text:#150d33;--muted:#4f4870;--faint:#5f5782;--accent:#5b3df5;--accentText:#4a2be0;--stepBg:#e6e0ff;--haut:#6d50ff;--bas:#4a2be0;--bord:#2f16a3;--sol:#c3b8f5;--ombre:rgba(70,40,190,.20);--lueur:#fff;--or:#ff9f43;--or2:#e8590c;--fruit:#f0449a;--fruit2:#a3195f}
+html{background:var(--bg)}
+body{background:radial-gradient(120% 60% at 100% 0,var(--bg2),transparent 62%),radial-gradient(90% 45% at 0 100%,color-mix(in srgb,var(--bg2) 70%,transparent),transparent 70%),var(--bg);background-attachment:fixed}
+.card,.steps,.item,.msg,.ask,.frame,.adr{background:linear-gradient(180deg,var(--surface),color-mix(in srgb,var(--surface) 90%,var(--bg2)));border-color:var(--border);box-shadow:inset 0 2px 0 var(--lueur),0 5px 0 var(--sol),0 16px 28px var(--ombre)}
+.frame{background:#fff}
+.go,.send{background:linear-gradient(180deg,var(--haut),var(--bas));box-shadow:inset 0 2px 0 rgba(255,255,255,.38),inset 0 -2px 0 rgba(0,0,0,.10),0 5px 0 var(--bord),0 12px 20px var(--ombre);transition:transform .09s,box-shadow .09s}
+.go{margin-bottom:5px;text-shadow:0 1px 0 rgba(0,0,0,.18)}[data-theme=sombre] .go{text-shadow:none}
+.pill,.round,.mic,.chip:not(:disabled),.msg .act a,.msg .act button{background:linear-gradient(180deg,var(--surface),var(--stepBg));border-color:var(--border);box-shadow:inset 0 1.5px 0 var(--lueur),0 3px 0 var(--sol),0 6px 10px var(--ombre);transition:transform .09s,box-shadow .09s}
+.go:active,.send:active{transform:translateY(4px);box-shadow:inset 0 2px 0 rgba(255,255,255,.25),0 1px 0 var(--bord),0 3px 6px var(--ombre)}
+.pill:active,.round:active,.mic:active,.chip:not(:disabled):active,.item:active,.magie:active,.msg .act button:active{transform:translateY(3px);box-shadow:inset 0 1px 0 var(--lueur),0 1px 0 var(--sol)}
+.go:disabled{transform:none}
+.chip[aria-pressed=true],.chip[aria-pressed=true]:not(:disabled){background:linear-gradient(180deg,var(--haut),var(--bas));border-color:var(--bord);color:var(--onAccent);box-shadow:inset 0 1.5px 0 rgba(255,255,255,.35),0 3px 0 var(--bord),0 6px 10px var(--ombre)}
+.chip:disabled{border-style:dashed}
+.mic.on{background:linear-gradient(180deg,var(--fruit),var(--fruit2));border-color:var(--fruit2);color:#fff}
+.num,.s.done .dot{background:radial-gradient(circle at 32% 26%,color-mix(in srgb,var(--or) 45%,#fff),var(--or) 45%,var(--or2));color:#3a1c00;border:0;box-shadow:0 3px 6px var(--ombre),inset 0 -3px 5px rgba(120,50,0,.28)}
+.stp{font-weight:500}
+.track{height:14px;border-radius:7px;box-shadow:inset 0 3px 5px var(--ombre)}.fill{border-radius:7px;background:linear-gradient(180deg,var(--or),var(--haut) 55%,var(--bas));box-shadow:inset 0 2px 0 rgba(255,255,255,.45)}
+.bul.moi{background:linear-gradient(180deg,var(--haut),var(--bas));box-shadow:0 4px 0 var(--bord),0 9px 14px var(--ombre)}.bul.ia{box-shadow:inset 0 1.5px 0 var(--lueur),0 4px 0 var(--sol),0 9px 14px var(--ombre)}.fil{gap:14px}
+.bulle{background:linear-gradient(180deg,var(--fruit),var(--fruit2));color:#fff;box-shadow:0 2px 4px var(--ombre)}
+.magie{position:relative;overflow:hidden;border:0;color:#fff;background:linear-gradient(120deg,var(--fruit2),var(--fruit) 48%,var(--or2) 130%);box-shadow:inset 0 2px 0 rgba(255,255,255,.35),0 5px 0 color-mix(in srgb,var(--fruit2) 72%,#000),0 16px 26px var(--ombre);transition:transform .09s,box-shadow .09s;width:calc(100% - 40px)}
+.magie b,.magie small{color:#fff}.magie svg{width:44px;height:44px;padding:10px;border-radius:14px;color:#3a1c00;background:radial-gradient(circle at 32% 24%,#fff3c4,var(--or) 48%,var(--or2));box-shadow:inset 0 -3px 5px rgba(120,50,0,.3),0 4px 8px rgba(0,0,0,.3)}
+nav.bar{background:linear-gradient(180deg,var(--surface),color-mix(in srgb,var(--surface) 75%,var(--bg2)));border-top:0;box-shadow:inset 0 1.5px 0 var(--lueur),0 -8px 24px var(--ombre);border-radius:24px 24px 0 0}
+nav.bar button[aria-current=page] svg{filter:drop-shadow(0 3px 3px var(--ombre));transform:translateY(-1px) scale(1.12)}
+.hero{position:relative}.hero h1,.hero .lead{position:relative;z-index:1}
+.hero h1 span,.logo span{color:var(--accentText)}
+.hero h1{text-shadow:0 1px 0 var(--lueur),0 6px 16px var(--ombre)}[data-theme=sombre] .hero h1{text-shadow:0 6px 18px #000}
+.volume{position:absolute;right:18px;top:-10px;width:106px;height:79px;pointer-events:none;overflow:visible}
+.volume g{animation:flotte 5s ease-in-out infinite alternate}.volume g:nth-of-type(2){animation-delay:-2s;animation-duration:6s}.volume g:nth-of-type(3){animation-delay:-3.4s;animation-duration:4.4s}
+@keyframes flotte{from{transform:translateY(-3px)}to{transform:translateY(5px)}}
+@media (max-width:350px){.volume{width:84px;height:63px}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
@@ -121,10 +160,12 @@ nav.bar button[aria-current=page]{font-weight:700;color:var(--accentText)}
   <button type="button" data-go="messages"><span class="ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg><span class="bulle hidden" id="bulle"></span></span>Messages</button>
   <button type="button" data-go="compte"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/></svg>Compte</button>
 </nav>
-<script src="cadre.js?v=3"></script>
+<script src="cadre.js?v=5"></script>
+<script src="outils.js?v=5"></script>
 <script>
 const API = "https://ojvtvkfuhqxzgktinoli.supabase.co/functions/v1/creer";
 const API2 = "https://ojvtvkfuhqxzgktinoli.supabase.co/functions/v1/publier";
+const BASE = "https://ojvtvkfuhqxzgktinoli.supabase.co/functions/v1/";
 const AUTH = "https://ojvtvkfuhqxzgktinoli.supabase.co/auth/v1/";
 const CLE = "sb_publishable_QK7Xh8EgtnUyjiJqwzS9jw_XnE5MDIl"; // clé publique, faite pour être visible
 const ICI = location.origin + location.pathname.replace(/index\.html$/, "");
@@ -140,6 +181,7 @@ const IC = {
   moon: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>',
   flame: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22c4 0 7-2.8 7-7 0-3.5-2.5-6-4-8-.5 2-1.5 3-3 3.5C12 7 11 4 9 2c0 4-4 6.5-4 12 0 4.2 3 8 7 8z"/></svg>',
   mic: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>',
+  baguette: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20L15 9"/><path d="M13 7l4 4"/><path d="M18 2v4M16 4h4M20 13v3M18.5 14.5h3M8 3v3M6.5 4.5h3"/></svg>',
   arrow: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
   back: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>',
   check: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg>',
@@ -150,7 +192,7 @@ const IC = {
 const ORDER = ["chaleureux", "sombre", "minimal"];
 const NAMES = { chaleureux: "Chaleureux", sombre: "Sombre", minimal: "Clair" };
 const ICON = { chaleureux: IC.flame, sombre: IC.moon, minimal: IC.sun };
-const META = { chaleureux: "#fbf6ef", sombre: "#0e0e12", minimal: "#ffffff" };
+const META = { chaleureux: "#fdf1e0", sombre: "#0c0b16", minimal: "#f7f5ff" };
 let theme = store.get("imagine_theme", "chaleureux");
 function applyTheme() {
   document.documentElement.dataset.theme = theme;
@@ -283,9 +325,17 @@ function ecranCreer(msg) {
   setNav("creer");
   $("#view").innerHTML = `
   <div class="hero">
+    <svg class="volume" viewBox="0 0 158 118" aria-hidden="true"><defs>
+      <radialGradient id="v1" cx=".34" cy=".26" r=".8"><stop offset="0" stop-color="#fff" stop-opacity=".95"/><stop offset=".16" style="stop-color:var(--or)"/><stop offset=".6" style="stop-color:var(--haut)"/><stop offset="1" style="stop-color:var(--bord)"/></radialGradient>
+      <radialGradient id="v2" cx=".34" cy=".26" r=".8"><stop offset="0" stop-color="#fff" stop-opacity=".9"/><stop offset=".25" style="stop-color:var(--fruit)"/><stop offset="1" style="stop-color:var(--fruit2)"/></radialGradient>
+      <linearGradient id="v3" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff4cf"/><stop offset=".4" style="stop-color:var(--or)"/><stop offset="1" style="stop-color:var(--or2)"/></linearGradient></defs>
+      <g><ellipse cx="96" cy="100" rx="30" ry="5" style="fill:var(--ombre)"/><circle cx="96" cy="58" r="35" fill="url(#v1)"/></g>
+      <g><path d="M126 20l20 -9l10 14l-20 10z" fill="#ffe9a8"/><path d="M126 20l10 15l-1 21l-11 -15z" style="fill:var(--or)"/><path d="M136 35l20 -10l-1 21l-20 10z" style="fill:var(--or2)"/></g>
+      <g><circle cx="46" cy="28" r="13" fill="url(#v2)"/><ellipse cx="134" cy="88" rx="15" ry="13" fill="none" stroke="url(#v3)" stroke-width="8"/></g></svg>
     <h1>Dites-le.<br><span>Imagine</span> le crée.</h1>
     <p class="lead">Applis, sites, et bientôt musique et clips. Sans rien connaître à la technique.</p>
   </div>
+  <button type="button" class="magie" id="magie">${IC.baguette}<span><b>Baguette magique</b><small>Pas d'idée précise ? Trouvons-la ensemble.</small></span></button>
   <div class="card">
     <label for="idee" class="lab">Écrivez ou dictez votre projet</label>
     <textarea id="idee" rows="4" placeholder="Un site pour mon groupe de rap avec nos dates de concert et une boutique de t-shirts…">${esc(brouillon)}</textarea>
@@ -314,12 +364,92 @@ function ecranCreer(msg) {
     kind = c.dataset.k;
     document.querySelectorAll(".chip[data-k]").forEach((x) => x.setAttribute("aria-pressed", x === c));
   });
+  $("#magie").onclick = () => { if (reco) reco.stop(); location.hash = "#baguette"; };
   $("#mic").onclick = () => dicter($("#mic"), ta, (t) => { etat.textContent = t; etat.classList.toggle("hidden", !t); });
   $("#go").onclick = () => {
     if (reco) reco.stop();
     const idee = ta.value.trim();
     if (idee.length < 10) { $("#errbox").textContent = "Décrivez votre projet en une ou deux phrases."; $("#errbox").classList.remove("hidden"); ta.focus(); return; }
-    ecranConstruction(idee);
+    ecranQuestions(idee);
+  };
+}
+
+/* ---------- Baguette magique : une discussion pour trouver son projet ---------- */
+const DEPART = { mot: "Je vais vous poser quelques questions. Touchez une ou plusieurs réponses, ou écrivez la vôtre.", question: "Qu'est-ce qui vous amène ?", choix: ["Mon commerce ou mon métier", "Une passion ou un loisir", "Une association ou un groupe", "Gagner du temps au quotidien", "Un événement à organiser", "Je cherche une idée"], plusieurs: true };
+let magie = store.get("imagine_baguette", null) || { fil: [], q: DEPART };
+const gardeMagie = () => store.set("imagine_baguette", magie);
+function ecranBaguette(erreur) {
+  setNav("creer");
+  const v = tour, q = magie.q, f = magie.fin;
+  const fil = magie.fil.map((x) => `<div class="bul ia">${esc(x.question)}</div><div class="bul moi">${esc(x.reponse)}</div>`).join("");
+  $("#view").innerHTML = `
+  <div class="top" style="padding-top:12px"><div class="row" style="justify-content:space-between"><button class="round" id="back" aria-label="Retour">${IC.back}</button>${magie.fil.length ? '<button class="link" id="zero" type="button" style="margin:0">Recommencer</button>' : ""}</div>
+  <p class="kicker" style="margin-top:12px">Baguette magique</p><h1 style="font-size:28px">Trouvons votre projet</h1></div>
+  <div class="fil">${fil}${f ? `<div class="bul ia">Voici votre projet. Vous pouvez le modifier avant de lancer la création.</div>` : q ? `${q.mot ? `<div class="bul ia">${esc(q.mot)}</div>` : ""}<div class="bul ia forte" id="quest">${esc(q.question)}</div>` : ""}</div>
+  ${f ? `<div class="card"><label class="lab" for="proj">${esc(f.titre || "Votre projet")}</label><textarea id="proj" rows="9" maxlength="3500">${esc(f.projet)}</textarea></div>
+  <div class="foot"><button class="go" id="cree" type="button">Lancer la création ${IC.arrow}</button><button class="link" id="affine" type="button">Continuer la discussion</button></div>`
+  : q ? `<div class="card" role="group" aria-labelledby="quest"><div class="chips grand">${q.choix.map((c) => `<button type="button" class="chip" aria-pressed="false">${esc(c)}</button>`).join("")}</div>
+  <input class="champ" id="libre" maxlength="300" placeholder="Ou écrivez votre réponse" aria-label="Votre réponse">
+  <p class="err ${erreur ? "" : "hidden"}" id="errbox" role="alert">${esc(erreur || "")}</p>
+  <button class="go" id="suite" type="button">Continuer ${IC.arrow}</button></div>
+  ${magie.fil.length >= 2 ? '<div class="foot"><button class="link" id="finir" type="button">J\'ai assez répondu, proposez mon projet</button></div>' : ""}` : ""}`;
+  $("#back").onclick = () => (location.hash = "");
+  if ($("#zero")) $("#zero").onclick = () => { magie = { fil: [], q: DEPART }; gardeMagie(); ecranBaguette(); scrollTo(0, 0); };
+  if (f) {
+    $("#proj").oninput = () => { f.projet = $("#proj").value; gardeMagie(); };
+    $("#cree").onclick = () => { const t = $("#proj").value.trim(); if (t.length < 10) return; kind = f.type; magie = { fil: [], q: DEPART }; gardeMagie(); brouillon = t; store.set("imagine_brouillon", t); ecranConstruction(t); };
+    $("#affine").onclick = () => { magie.fin = null; magie.q = { mot: "", question: "Qu'est-ce que vous aimeriez changer ou ajouter ?", choix: ["Ajouter une fonction", "Changer le style", "Viser d'autres personnes", "Faire plus simple"], plusieurs: true }; gardeMagie(); ecranBaguette(); };
+    return;
+  }
+  document.querySelectorAll(".chips.grand .chip").forEach((c) => c.onclick = () => {
+    const p = c.getAttribute("aria-pressed") !== "true";
+    if (!q.plusieurs) document.querySelectorAll(".chips.grand .chip").forEach((x) => x.setAttribute("aria-pressed", "false"));
+    c.setAttribute("aria-pressed", p);
+  });
+  const avance = async (finir) => {
+    const rep = [...[...document.querySelectorAll('.chips.grand .chip[aria-pressed="true"]')].map((x) => x.textContent), $("#libre").value.trim()].filter(Boolean).join(", ");
+    if (!rep && !finir) { const e = $("#errbox"); e.textContent = "Touchez au moins une réponse, ou écrivez la vôtre."; e.classList.remove("hidden"); return; }
+    const avant = JSON.parse(JSON.stringify(magie)), fil = rep ? [...magie.fil, { question: q.question, reponse: rep }] : magie.fil;
+    document.querySelector(".fil").insertAdjacentHTML("beforeend", (rep ? `<div class="bul moi">${esc(rep)}</div>` : "") + '<div class="bul ia pense" role="status">Je réfléchis…</div>');
+    document.querySelectorAll("#view .card, #view .foot").forEach((x) => x.remove());
+    $(".pense").scrollIntoView({ block: "center", behavior: "smooth" });
+    let d; try { d = await appelIA({ action: "baguette", fil, finir }, 45000); } catch { d = { erreur: "Connexion coupée. Réessayez." }; }
+    if (v !== tour) return;
+    if (d.erreur) { magie = avant; ecranBaguette(d.erreur); return; }
+    magie = d.fini ? { fil, q: null, fin: d } : { fil, q: d };
+    gardeMagie(); ecranBaguette();
+    (magie.fin ? $("#proj") : $("#quest")).scrollIntoView({ block: "center", behavior: "smooth" });
+  };
+  $("#suite").onclick = () => avance(false);
+  $("#libre").onkeydown = (e) => { if (e.key === "Enter") avance(false); };
+  if ($("#finir")) $("#finir").onclick = () => avance(true);
+}
+
+/* L'IA relit l'idée et pose quelques questions seulement si c'est utile */
+const appelIA = async (b, delai) => { const r = await fetch(BASE + "assistant", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b), signal: AbortSignal.timeout ? AbortSignal.timeout(delai) : undefined }); return r.json(); };
+async function ecranQuestions(idee) {
+  setNav("creer");
+  const v = ++tour;
+  $("#view").innerHTML = `<div class="top"><p class="kicker">Votre projet</p><h1 style="font-size:28px">Je lis votre idée…</h1></div><p class="note" role="status">Quelques secondes.</p><div class="foot"><button class="link" id="saute" type="button">Créer directement</button></div>`;
+  let parti = false;
+  const partir = (t) => { if (parti || v !== tour) return; parti = true; ecranConstruction(t); };
+  $("#saute").onclick = () => partir(idee);
+  let d = {};
+  try { d = await appelIA({ action: "questions", idee, kind }, 28000); } catch {}
+  if (parti || v !== tour) return;
+  const qs = Array.isArray(d.questions) ? d.questions : [];
+  if (!qs.length && !d.limite) return partir(idee);
+  $("#view").innerHTML = `
+  <div class="top"><p class="kicker">Votre projet</p><h1 style="font-size:28px">${qs.length ? (qs.length > 1 ? "Quelques questions rapides" : "Une question rapide") : "À savoir avant de créer"}</h1></div>
+  ${d.limite ? `<div class="card"><p class="lab" style="margin:0">Bon à savoir</p><p style="margin:0;font-size:15px;line-height:1.45">${esc(d.limite)}</p></div>` : ""}
+  ${qs.map((q, i) => `<fieldset class="card quest" data-i="${i}"><legend class="sr">${esc(q.question)}</legend><b>${esc(q.question)}</b><div class="chips">${q.choix.map((c) => `<button type="button" class="chip" aria-pressed="false">${esc(c)}</button>`).join("")}</div><input class="champ" maxlength="200" placeholder="Ou écrivez votre réponse" aria-label="Votre réponse"></fieldset>`).join("")}
+  <div class="foot"><button class="go" id="cree" type="button">Lancer la création ${IC.arrow}</button><button class="link" id="retour" type="button">Changer ma description</button></div>`;
+  document.querySelectorAll(".quest .chip").forEach((c) => c.onclick = () => c.setAttribute("aria-pressed", c.getAttribute("aria-pressed") !== "true"));
+  $("#retour").onclick = () => ecranCreer();
+  $("#cree").onclick = () => {
+    const rep = qs.map((q, i) => { const z = $(`.quest[data-i="${i}"]`), t = [...[...z.querySelectorAll('.chip[aria-pressed="true"]')].map((x) => x.textContent), z.querySelector("input").value.trim()].filter(Boolean).join(", "); return t ? `- ${q.question} ${t}` : ""; }).filter(Boolean);
+    const suite = (rep.length ? "\n\nPrécisions données par la personne :\n" + rep.join("\n") : "") + (d.limite ? "\n\nLimite annoncée à la personne : " + d.limite : "");
+    partir(idee.slice(0, 3990 - suite.length) + suite);
   };
 }
 
@@ -328,7 +458,9 @@ const ETAPES = [
   ["Dessiner les pages", 1500],
   ["Construire le site", 6000],
   ["Préparer l'aperçu", 24000],
+  ["Tester chaque bouton", 1e9],
 ];
+const avertir = {}; // problèmes que l'IA n'a pas réussi à corriger
 let tour = 0; // évite qu'une ancienne création change l'écran d'une autre
 function ecranConstruction(idee, modif, reprise) {
   const moi = ++tour;
@@ -359,8 +491,17 @@ function ecranConstruction(idee, modif, reprise) {
   const body = reprise ? { action: "continuer", id: reprise.id, token: reprise.token } : modif ? { action: "modifier", id: modif.id, token: modif.token, demande: idee } : { action: "creer", kind, idee };
   lancer(body, (t) => { n += t.length; maj(); }, (d) => store.set("imagine_encours", { ...d, idee, modif: modif || null, date: Date.now() }))
     .then(async (fin) => {
-      const p = await voir(fin.id);
+      let p = await voir(fin.id), soucis = [];
       store.set("imagine_encours", null);
+      // Contrôle automatique : on essaie le site comme un visiteur, et l'IA corrige ce qui casse (2 fois au plus)
+      n = 2e9; maj();
+      for (let essai = 0; essai < 3 && moi === tour; essai++) {
+        soucis = await controler(p.html);
+        if (!soucis.length || essai === 2) break;
+        if ($("#reste")) $("#reste").textContent = "Un détail à corriger, je m'en occupe…";
+        try { const c = await appelIA({ action: "corriger", id: fin.id, token: fin.token, erreurs: soucis }, 130000); if (!c.ok) break; p = await voir(fin.id); } catch { break; }
+      }
+      if (soucis.length) avertir[fin.id] = soucis;
       saveMine({ id: fin.id, token: fin.token, title: p.title || "Mon projet", kind: p.kind, date: Date.now() });
       if (!modif) { brouillon = ""; store.set("imagine_brouillon", ""); }
       if (moi !== tour) return;
@@ -393,18 +534,19 @@ async function ecranApercu(id, msg) {
     <button type="button" class="send" id="send" aria-label="Envoyer le changement">${IC.send}</button>
   </div>
   <div class="foot" id="ligne"></div>` : ""}`;
-  afficherSite($("#pv"), p.html, "apercu_" + id, essai);
+  afficherSite($("#pv"), p.html, "apercu_" + id, outilsEssai(id, toast));
   $("#back").onclick = () => (location.hash = "#projets");
   $("#big").onclick = () => {
     const d = document.createElement("div");
     d.className = "full";
     d.innerHTML = `<div class="fb"><b>${esc(p.title || "Aperçu")}</b><button class="pill" type="button" id="close">Fermer</button></div><iframe title="Aperçu en grand"></iframe>`;
     document.body.appendChild(d);
-    afficherSite(d.querySelector("iframe"), p.html, "apercu_" + id, essai);
+    afficherSite(d.querySelector("iframe"), p.html, "apercu_" + id, outilsEssai(id, toast));
     d.querySelector("#close").onclick = () => d.remove();
     d.querySelector("#close").focus();
   };
   if (!moi) return;
+  if (avertir[id] && !msg) { const e = $("#errbox"); e.textContent = "Le contrôle a trouvé un point qui peut mal marcher : " + avertir[id][0].slice(0, 140) + ". Demandez à l'IA de le corriger ci-dessous."; e.classList.remove("hidden"); }
   const inp = $("#chg"), etat = $("#etat");
   const envoyer = () => {
     if (reco) reco.stop();
@@ -422,7 +564,6 @@ async function ecranApercu(id, msg) {
 let minuteur;
 function toast(t) { let e = $(".toast"); if (!e) { e = document.createElement("p"); e.className = "toast"; e.setAttribute("role", "status"); document.body.append(e); } e.textContent = t; clearTimeout(minuteur); minuteur = setTimeout(() => e.remove(), 5000); }
 // Dans l'aperçu, rien n'est envoyé pour de vrai
-const essai = async () => { toast("Aperçu : une fois le site en ligne, cet envoi arrivera dans « Messages »."); };
 const mesRefs = () => mine().map((p) => ({ id: p.id, token: p.token }));
 const TYPES = { contact: "Contact", reservation: "Réservation", commande: "Commande", devis: "Demande de devis", inscription: "Inscription", message: "Message" };
 function bulle(n) { const b = $("#bulle"); b.textContent = n > 99 ? "99+" : n; b.classList.toggle("hidden", !n); }
@@ -480,7 +621,9 @@ function blocEnLigne(p, moi, info) {
     <p class="err hidden" id="lmsg" role="alert"></p>
     ${retard ? '<button class="go" id="maj" type="button">Mettre à jour le site en ligne</button>' : ""}
     <button class="${retard ? "pill mid" : "go"}" id="partage" type="button">Partager le lien</button>
+    <div id="modere"></div>
     <button class="link" id="retirer" type="button">Retirer le site d'internet</button>`;
+  if (/Imagine\.donnees/.test(p.html)) surveiller(p, moi);
   $("#partage").onclick = async () => {
     try { if (navigator.share) await navigator.share({ title: p.title || "Mon site", url }); else { await navigator.clipboard.writeText(url); $("#partage").textContent = "Lien copié ✓"; } } catch {}
   };
@@ -489,6 +632,23 @@ function blocEnLigne(p, moi, info) {
   $("#retirer").onclick = () => {
     if (!sur) { sur = true; $("#retirer").textContent = "Touchez encore pour confirmer"; return; }
     agir($("#retirer"), "Retrait…", { action: "retirer" }, () => blocEnLigne({ ...p, publie_le: null }, moi));
+  };
+}
+
+/* Ce que les visiteurs publient : le propriétaire peut supprimer ou exclure */
+async function surveiller(p, moi) {
+  const op = async (b) => { const d = await (await fetch(BASE + "donnees", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: p.id, token: moi.token, ...b }) })).json(); if (d.erreur) throw new Error(d.erreur); return d.r; };
+  const z = $("#modere");
+  let d; try { d = await op({ op: "admin_lister" }); } catch { return; }
+  if (!z.isConnected) return;
+  const court = (o) => Object.values(o || {}).filter((x) => typeof x === "string" && x).join(" · ").slice(0, 160) || "(sans texte)";
+  z.innerHTML = `<details class="msg"><summary><b>Publications des visiteurs</b> · ${d.membres} membre${d.membres > 1 ? "s" : ""}</summary>${d.elements.map((e) => `<div class="pub" data-e="${e.id}" data-v="${esc(e.auteur.id)}"><p><b>${esc(e.auteur.pseudo)}</b> ${esc(court(e.objet))}</p><div class="act"><button type="button" data-a="admin_supprimer">Supprimer</button><button type="button" data-a="admin_bloquer">Exclure ce membre</button></div></div>`).join("") || '<p class="lab">Rien pour l\'instant.</p>'}</details>`;
+  z.onclick = async (ev) => {
+    const b = ev.target.closest("[data-a]"); if (!b) return;
+    if (!b.dataset.sur) { b.dataset.sur = 1; b.textContent = b.dataset.a === "admin_bloquer" ? "Exclure et tout effacer ?" : "Confirmer"; return; }
+    const l = b.closest(".pub"); b.disabled = true;
+    try { await op({ op: b.dataset.a, element: +l.dataset.e, visiteur: l.dataset.v }); if (b.dataset.a === "admin_bloquer") z.querySelectorAll(`[data-v="${l.dataset.v}"]`).forEach((x) => x.remove()); else l.remove(); }
+    catch { b.disabled = false; toast("Action impossible, réessayez."); }
   };
 }
 
@@ -541,6 +701,7 @@ function route() {
   const h = location.hash.slice(1);
   if (h.startsWith("p/")) return ecranApercu(h.slice(2));
   if (h === "projets") return ecranProjets();
+  if (h === "baguette") return ecranBaguette();
   if (h === "messages") return ecranMessages();
   if (h === "compte") return ecranCompte();
   ecranCreer();

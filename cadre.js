@@ -1,7 +1,7 @@
 /* Affiche un site créé par Imagine dans un cadre isolé.
    Le cadre n'a pas accès à la page qui l'entoure ; sa mémoire (localStorage) est gardée ici, séparée pour chaque site. */
 (function () {
-  const DANS = function (init, branche) {
+  const DANS = function (init, branche, controle) {
     const mem = (o, dit) => ({
       getItem: (k) => (Object.prototype.hasOwnProperty.call(o, k) ? o[k] : null),
       setItem: (k, v) => { o[k] = String(v); dit(o); },
@@ -30,20 +30,56 @@
       const c = id && (document.getElementById(id) || document.getElementsByName(id)[0]);
       if (c) c.scrollIntoView({ behavior: "smooth" }); else if (!id || id === "top") scrollTo({ top: 0, behavior: "smooth" });
     });
-    // Envoi au propriétaire du site : window.Imagine.envoyer(type, champs)
+    // Fonctions offertes au site ; le travail est fait par la page Imagine qui l'entoure (voir outils.js)
     let n = 0, auto = null; const attente = {};
-    const envoyer = (type, champs) => new Promise((ok, non) => {
-      clearTimeout(auto); auto = null;
+    const demande = (nom, args, delai) => new Promise((ok, non) => {
       const id = ++n; attente[id] = [ok, non];
-      let c = {}; try { c = JSON.parse(JSON.stringify(champs || {})); } catch (e) {}
-      parent.postMessage({ imagine: "envoi", id, type: String(type || "message"), champs: c }, "*");
-      setTimeout(() => { if (attente[id]) { delete attente[id]; non(new Error("Pas de réponse, réessayez.")); } }, 20000);
+      let a = {}; try { a = JSON.parse(JSON.stringify(args || {})); } catch (e) {}
+      parent.postMessage({ imagine: "demande", id, nom, args: a }, "*");
+      if (delai) setTimeout(() => { if (attente[id]) { delete attente[id]; non(new Error("Pas de réponse, réessayez.")); } }, delai);
     });
-    Object.defineProperty(window, "Imagine", { value: Object.freeze({ envoyer }) });
+    const envoyer = (type, champs) => { clearTimeout(auto); auto = null; return demande("envoyer", { type: String(type || "message"), champs }, 20000); };
+    Object.defineProperty(window, "Imagine", { value: Object.freeze({
+      envoyer,
+      compte: Object.freeze({ moi: () => demande("moi", {}, 20000), connecter: () => demande("connecter", {}, 0), sortir: () => demande("sortir", {}, 20000) }),
+      donnees: Object.freeze({
+        ajouter: (collection, objet, options) => demande("ajouter", { collection, objet, options }, 20000),
+        lister: (collection, options) => demande("lister", { collection, options }, 20000),
+        modifier: (id, objet) => demande("modifier", { id, objet }, 20000),
+        supprimer: (id) => demande("supprimer", { id }, 20000),
+        reagir: (id, type) => demande("reagir", { id, type }, 20000),
+      }),
+    }) });
     addEventListener("message", (e) => {
       const d = e.data; if (e.source !== parent || !d || d.imagine !== "recu" || !attente[d.id]) return;
-      const [ok, non] = attente[d.id]; delete attente[d.id]; d.erreur ? non(new Error(d.erreur)) : ok({ ok: true });
+      const [ok, non] = attente[d.id]; delete attente[d.id]; d.erreur ? non(new Error(d.erreur)) : ok(d.r);
     });
+    if (controle) {
+      let touche = "";
+      const dit = (t) => parent.postMessage({ imagine: "souci", t }, "*");
+      window.alert = () => {}; window.confirm = () => true; window.prompt = () => null; window.open = () => null; window.print = () => {};
+      addEventListener("error", (e) => {
+        if (e.target && e.target !== window) { if (e.target.tagName === "IMG") dit("Image introuvable : " + (e.target.currentSrc || e.target.src).slice(0, 200)); }
+        else if (e.message && !/ResizeObserver/.test(e.message)) dit("Erreur JavaScript : " + e.message + touche + (e.lineno ? " (vers la ligne " + e.lineno + ")" : ""));
+      }, true);
+      addEventListener("unhandledrejection", (e) => dit("Erreur JavaScript non gérée : " + ((e.reason && e.reason.message) || e.reason) + touche));
+      addEventListener("load", () => setTimeout(async () => {
+        const large = () => { const de = document.documentElement; if (de.scrollWidth > innerWidth + 4) dit("La page déborde en largeur sur téléphone (" + de.scrollWidth + " px pour un écran de " + innerWidth + " px)."); };
+        if (document.body.innerText.trim().length < 20 && !document.querySelector("canvas,svg,img")) dit("La page s'affiche vide.");
+        large();
+        const vus = new Set();
+        for (let i = 0; i < 30; i++) {
+          const b = [...document.querySelectorAll("button,[role=button],[role=tab],a[href^='#'],summary")].find((x) => { const k = x.id || x.outerHTML.slice(0, 160); return !vus.has(k) && !x.disabled && x.offsetParent !== null; });
+          if (!b) break;
+          vus.add(b.id || b.outerHTML.slice(0, 160));
+          touche = " en touchant le bouton « " + (b.textContent.trim() || b.getAttribute("aria-label") || b.id || "sans texte").slice(0, 40) + " »" + (b.getAttribute("onclick") ? " (onclick : " + b.getAttribute("onclick").slice(0, 80) + ")" : "");
+          try { b.click(); } catch (e) {}
+          await new Promise((r) => setTimeout(r, 90));
+        }
+        large();
+        setTimeout(() => parent.postMessage({ imagine: "controle_fini" }, "*"), 600);
+      }, 1200));
+    }
     // Formulaire classique qui n'appelle pas la fonction ci-dessus : on transmet ses champs automatiquement.
     addEventListener("submit", (e) => {
       const f = e.target, c = {};
@@ -60,21 +96,21 @@
     }, true);
     addEventListener("submit", (e) => { if (!e.defaultPrevented) e.preventDefault(); });
   };
-  window.afficherSite = function (iframe, html, cle, surEnvoi) {
+  window.afficherSite = function (iframe, html, cle, outils, controle) {
     const k = "imagine_mem_" + cle; let init = {};
-    try { init = JSON.parse(localStorage.getItem(k)) || {}; } catch (e) {}
-    const code = "<script>(" + DANS + ")(" + JSON.stringify(init).replace(/</g, "\\u003c") + "," + /Imagine\.envoyer/.test(html) + ")<\/script>";
+    try { init = (!controle && JSON.parse(localStorage.getItem(k))) || {}; } catch (e) {}
+    const code = "<script>(" + DANS + ")(" + JSON.stringify(init).replace(/</g, "\\u003c") + "," + /Imagine\.(envoyer|donnees)/.test(html) + "," + !!controle + ")<\/script>";
     addEventListener("message", function ecoute(e) {
       if (!iframe.isConnected) return removeEventListener("message", ecoute);
       if (e.source !== iframe.contentWindow || !e.data) return;
-      if (e.data.imagine === "memoire") { const t = JSON.stringify(e.data.o || {}); if (t.length < 300000) try { localStorage.setItem(k, t); } catch (x) {} }
-      if (e.data.imagine === "envoi") {
-        const rep = (erreur) => e.source.postMessage({ imagine: "recu", id: e.data.id, erreur }, "*");
-        Promise.resolve(surEnvoi ? surEnvoi(e.data.type, e.data.champs) : null).then(() => rep(), (x) => rep((x && x.message) || "Envoi impossible, réessayez."));
+      if (e.data.imagine === "memoire" && !controle) { const t = JSON.stringify(e.data.o || {}); if (t.length < 300000) try { localStorage.setItem(k, t); } catch (x) {} }
+      if (e.data.imagine === "demande") {
+        const rep = (x) => e.source && e.source.postMessage({ imagine: "recu", id: e.data.id, ...x }, "*");
+        Promise.resolve().then(() => outils(String(e.data.nom), e.data.args || {})).then((r) => rep({ r }), (x) => rep({ erreur: (x && x.message) || "Action impossible, réessayez." }));
       }
-      if (e.data.imagine === "lien" && /^(tel|mailto|sms):/i.test(e.data.h)) location.href = e.data.h;
+      if (e.data.imagine === "lien" && !controle && /^(tel|mailto|sms):/i.test(e.data.h)) location.href = e.data.h;
     });
-    iframe.setAttribute("sandbox", "allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox");
+    iframe.setAttribute("sandbox", controle ? "allow-scripts allow-forms" : "allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox");
     iframe.srcdoc = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (m) => m + code) : code + html;
   };
 })();
