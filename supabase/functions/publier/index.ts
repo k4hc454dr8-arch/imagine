@@ -48,7 +48,59 @@ Deno.serve(async (req) => {
       return json({ ok: true });
     }
 
+    // Un visiteur envoie un message, une réservation ou une commande au propriétaire du site
+    if (b.action === "message") {
+      const { data: p } = await db.from("projects").select("id,suspendu,publie_html").eq("slug", String(b.slug || "")).maybeSingle();
+      if (!p?.publie_html || p.suspendu) return json({ erreur: "Ce site n'est plus en ligne." }, 404);
+      const champs: Record<string, string> = {};
+      for (const [k, v] of Object.entries(b.champs && typeof b.champs === "object" ? b.champs : {}).slice(0, 30)) {
+        const cle = String(k).trim().slice(0, 80);
+        let val = (typeof v === "string" ? v : Array.isArray(v) ? v.map((x) => typeof x === "object" ? Object.values(x ?? {}).join(" · ") : String(x)).join("\n") : v && typeof v === "object" ? Object.values(v).join(" · ") : String(v ?? "")).trim().slice(0, 3000);
+        // Jamais de mot de passe ni de carte bancaire
+        if (/mot de passe|password|passwd|cvv|cvc|cryptogramme|num[ée]ro de carte|card.?number|iban/i.test(cle)) continue;
+        val = val.replace(/\b(?:\d[ -]?){15,18}\d\b|\b(?:\d{4}[ -]?){3}\d{4}\b/g, "[numéro masqué]");
+        if (cle && val) champs[cle] = val;
+      }
+      if (!Object.keys(champs).length) return json({ erreur: "Le message est vide." }, 400);
+      const h = await ipHash(req), depuis = new Date(Date.now() - 86400000).toISOString();
+      const { count: moi } = await db.from("messages").select("id", { count: "exact", head: true }).eq("ip_hash", h).gte("created_at", depuis);
+      const { count: tot } = await db.from("messages").select("id", { count: "exact", head: true }).eq("project_id", p.id).gte("created_at", depuis);
+      if ((moi ?? 0) >= 20 || (tot ?? 0) >= 300) return json({ erreur: "Trop d'envois aujourd'hui. Réessayez demain." }, 429);
+      const type = ["contact", "reservation", "commande", "devis", "inscription"].includes(b.type) ? b.type : "message";
+      const { error } = await db.from("messages").insert({ project_id: p.id, type, champs, ip_hash: h });
+      if (error) throw error;
+      return json({ ok: true });
+    }
+
     const user = await client(req);
+
+    // Le propriétaire lit, marque comme lus ou supprime ses messages
+    if (b.action === "messages" || b.action === "lus" || b.action === "supprimer_message") {
+      const l = (Array.isArray(b.projets) ? b.projets : []).filter((x: { id?: string; token?: string }) => UUID.test(x?.id ?? "") && x?.token).slice(0, 50);
+      const titres = new Map<string, string>();
+      if (l.length) {
+        const { data } = await db.from("projects").select("id,title,edit_token").in("id", l.map((x: { id: string }) => x.id));
+        for (const p of data ?? []) if (l.some((x: { id: string; token: string }) => x.id === p.id && x.token === p.edit_token)) titres.set(p.id, p.title ?? "Mon projet");
+      }
+      if (user) {
+        const { data } = await db.from("projects").select("id,title").eq("owner", user.id).limit(100);
+        for (const p of data ?? []) titres.set(p.id, p.title ?? "Mon projet");
+      }
+      const ids = [...titres.keys()];
+      if (!ids.length) return json({ messages: [], non_lus: 0 });
+      if (b.action === "supprimer_message") {
+        await db.from("messages").delete().eq("id", Number(b.message) || 0).in("project_id", ids);
+        return json({ ok: true });
+      }
+      if (b.action === "lus") {
+        await db.from("messages").update({ lu: true }).in("project_id", ids).eq("lu", false).lte("id", Number(b.jusqua) || 0);
+        return json({ ok: true });
+      }
+      const { count } = await db.from("messages").select("id", { count: "exact", head: true }).in("project_id", ids).eq("lu", false);
+      if (b.compte) return json({ non_lus: count ?? 0 });
+      const { data } = await db.from("messages").select("id,project_id,type,champs,lu,created_at").in("project_id", ids).order("id", { ascending: false }).limit(100);
+      return json({ non_lus: count ?? 0, messages: (data ?? []).map((m) => ({ ...m, site: titres.get(m.project_id) })) });
+    }
 
     if (b.action === "mes_projets") {
       if (!user) return json({ erreur: "Reconnectez-vous.", deconnecte: true }, 401);

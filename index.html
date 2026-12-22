@@ -49,7 +49,7 @@ textarea:focus,input:focus{outline:none}
 .how p.t{margin:0 0 12px;font-size:13px;font-weight:600;color:var(--muted)}
 .stp{display:flex;gap:12px;align-items:center;margin-bottom:10px;font-size:14px}
 .num{width:28px;height:28px;flex:none;border-radius:14px;background:var(--stepBg);color:var(--accentText);font-size:13px;font-weight:700;display:flex;align-items:center;justify-content:center}
-nav.bar{position:fixed;left:0;right:0;bottom:0;background:var(--bg);border-top:1px solid var(--border);display:grid;grid-template-columns:repeat(3,1fr);padding:8px 8px calc(10px + env(safe-area-inset-bottom));z-index:5}
+nav.bar{position:fixed;left:0;right:0;bottom:0;background:var(--bg);border-top:1px solid var(--border);display:grid;grid-template-columns:repeat(4,1fr);padding:8px 8px calc(10px + env(safe-area-inset-bottom));z-index:5}
 nav.bar button{height:52px;border:none;background:transparent;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:11px;font-weight:500;color:var(--faint)}
 nav.bar button[aria-current=page]{font-weight:700;color:var(--accentText)}
 .top{padding:20px 20px 0}
@@ -89,6 +89,14 @@ nav.bar button[aria-current=page]{font-weight:700;color:var(--accentText)}
 .full .fb{padding:calc(8px + env(safe-area-inset-top)) 12px 8px;background:var(--bg);display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border)}
 .full iframe{flex:1;width:100%;border:0}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.bulle{position:absolute;top:-6px;left:14px;min-width:18px;height:18px;border-radius:9px;background:var(--accent);color:var(--onAccent);font-size:11px;font-weight:700;line-height:18px;padding:0 5px}
+.ico{position:relative;display:flex}
+.msg{background:var(--surface);border:1px solid var(--border);border-radius:18px;padding:14px 16px;display:flex;flex-direction:column;gap:8px}
+.msg.neuf{border-color:var(--accent)}
+.msg header{display:flex;justify-content:space-between;gap:10px;padding:0;font-size:13px;color:var(--muted)}.msg header b{color:var(--accentText);font-size:14px}
+.msg dl{margin:0;display:flex;flex-direction:column;gap:6px}.msg dt{font-size:12px;color:var(--muted)}.msg dd{margin:0;font-size:15px;white-space:pre-line;overflow-wrap:anywhere}
+.msg .act{display:flex;gap:8px;flex-wrap:wrap}.msg .act a,.msg .act button{min-height:44px;padding:0 16px;border-radius:14px;border:1px solid var(--border);background:var(--bg);color:var(--text);font:600 14px Inter,system-ui,sans-serif;text-decoration:none;display:flex;align-items:center}
+.toast{position:fixed;left:16px;right:16px;bottom:calc(92px + env(safe-area-inset-bottom));z-index:30;margin:0 auto;max-width:420px;padding:12px 16px;border-radius:14px;background:var(--text);color:var(--bg);text-align:center;font-size:14px}
 .adr{display:flex;align-items:center;background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:0 14px;color:var(--muted);font-size:14px}
 .adr input{flex:1;min-width:0;border:0;background:transparent;color:var(--text);font:600 16px Inter,system-ui,sans-serif;height:48px;padding:0}
 .champ{border:1px solid var(--border);background:var(--bg);color:var(--text);border-radius:14px;height:50px;padding:0 14px;font:16px Inter,system-ui,sans-serif;width:100%}
@@ -110,9 +118,10 @@ nav.bar button[aria-current=page]{font-weight:700;color:var(--accentText)}
 <nav class="bar" aria-label="Navigation">
   <button type="button" data-go="creer"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Créer</button>
   <button type="button" data-go="projets"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>Mes projets</button>
+  <button type="button" data-go="messages"><span class="ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg><span class="bulle hidden" id="bulle"></span></span>Messages</button>
   <button type="button" data-go="compte"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/></svg>Compte</button>
 </nav>
-<script src="cadre.js?v=2"></script>
+<script src="cadre.js?v=3"></script>
 <script>
 const API = "https://ojvtvkfuhqxzgktinoli.supabase.co/functions/v1/creer";
 const API2 = "https://ojvtvkfuhqxzgktinoli.supabase.co/functions/v1/publier";
@@ -384,14 +393,14 @@ async function ecranApercu(id, msg) {
     <button type="button" class="send" id="send" aria-label="Envoyer le changement">${IC.send}</button>
   </div>
   <div class="foot" id="ligne"></div>` : ""}`;
-  afficherSite($("#pv"), p.html, "apercu_" + id);
+  afficherSite($("#pv"), p.html, "apercu_" + id, essai);
   $("#back").onclick = () => (location.hash = "#projets");
   $("#big").onclick = () => {
     const d = document.createElement("div");
     d.className = "full";
     d.innerHTML = `<div class="fb"><b>${esc(p.title || "Aperçu")}</b><button class="pill" type="button" id="close">Fermer</button></div><iframe title="Aperçu en grand"></iframe>`;
     document.body.appendChild(d);
-    afficherSite(d.querySelector("iframe"), p.html, "apercu_" + id);
+    afficherSite(d.querySelector("iframe"), p.html, "apercu_" + id, essai);
     d.querySelector("#close").onclick = () => d.remove();
     d.querySelector("#close").focus();
   };
@@ -407,6 +416,41 @@ async function ecranApercu(id, msg) {
   inp.onkeydown = (e) => { if (e.key === "Enter") envoyer(); };
   $("#mic").onclick = () => dicter($("#mic"), inp, (t) => { etat.textContent = t; etat.classList.toggle("hidden", !t); });
   blocEnLigne(p, moi);
+}
+
+/* ---------- Messages reçus ---------- */
+let minuteur;
+function toast(t) { let e = $(".toast"); if (!e) { e = document.createElement("p"); e.className = "toast"; e.setAttribute("role", "status"); document.body.append(e); } e.textContent = t; clearTimeout(minuteur); minuteur = setTimeout(() => e.remove(), 5000); }
+// Dans l'aperçu, rien n'est envoyé pour de vrai
+const essai = async () => { toast("Aperçu : une fois le site en ligne, cet envoi arrivera dans « Messages »."); };
+const mesRefs = () => mine().map((p) => ({ id: p.id, token: p.token }));
+const TYPES = { contact: "Contact", reservation: "Réservation", commande: "Commande", devis: "Demande de devis", inscription: "Inscription", message: "Message" };
+function bulle(n) { const b = $("#bulle"); b.textContent = n > 99 ? "99+" : n; b.classList.toggle("hidden", !n); }
+async function compter() { if (!mine().length && !store.get("imagine_session", null)) return; try { bulle((await publier({ action: "messages", compte: true, projets: mesRefs() })).non_lus); } catch {} }
+async function ecranMessages() {
+  setNav("messages");
+  const v = ++tour;
+  $("#view").innerHTML = `<div class="top"><h1 style="font-size:30px">Messages</h1></div><p class="note" id="mvide">Chargement…</p><div class="list" id="mliste"></div>`;
+  let d;
+  try { d = await publier({ action: "messages", projets: mesRefs() }); }
+  catch (e) { if (v === tour) $("#mvide").textContent = "Impossible de charger les messages. Vérifiez votre connexion."; return; }
+  if (v !== tour) return;
+  const vide = () => { $("#mvide").textContent = "Aucun message pour l'instant. Les demandes, réservations et commandes laissées sur vos sites en ligne arriveront ici."; };
+  if (!d.messages.length) vide(); else $("#mvide").remove();
+  $("#mliste").innerHTML = d.messages.map((m) => {
+    const ch = Object.entries(m.champs), mail = ch.map(([, x]) => x).find((x) => /^\S+@\S+\.\S+$/.test(x)), tel = ch.filter(([k]) => /t[ée]l|portable|mobile|num[ée]ro/i.test(k)).map(([, x]) => x).find((x) => /^\+?[\d .()-]{8,20}$/.test(x));
+    return `<article class="msg ${m.lu ? "" : "neuf"}" data-id="${m.id}"><header><span><b>${TYPES[m.type] || "Message"}</b><br>${esc(m.site)}</span><time>${new Date(m.created_at).toLocaleString("fr-FR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</time></header>
+    <dl>${ch.map(([k, x]) => `<div><dt>${esc(k)}</dt><dd>${esc(x)}</dd></div>`).join("")}</dl>
+    <div class="act">${tel ? `<a href="tel:${esc(tel.replace(/[^\d+]/g, ""))}">Appeler</a>` : ""}${mail ? `<a href="mailto:${esc(mail)}">Répondre</a>` : ""}<button type="button" data-sup>Supprimer</button></div></article>`;
+  }).join("");
+  $("#mliste").onclick = async (e) => {
+    const b = e.target.closest("[data-sup]"); if (!b) return;
+    if (!b.dataset.sur) { b.dataset.sur = 1; b.textContent = "Confirmer"; return; }
+    const a = b.closest(".msg"); b.disabled = true;
+    try { await publier({ action: "supprimer_message", message: +a.dataset.id, projets: mesRefs() }); a.remove(); }
+    catch { b.disabled = false; toast("Suppression impossible, réessayez."); }
+  };
+  if (d.non_lus) publier({ action: "lus", jusqua: d.messages[0].id, projets: mesRefs() }).then(() => bulle(0)).catch(() => {});
 }
 
 /* ---------- Mise en ligne ---------- */
@@ -497,12 +541,15 @@ function route() {
   const h = location.hash.slice(1);
   if (h.startsWith("p/")) return ecranApercu(h.slice(2));
   if (h === "projets") return ecranProjets();
+  if (h === "messages") return ecranMessages();
   if (h === "compte") return ecranCompte();
   ecranCreer();
 }
 document.querySelectorAll("nav.bar button").forEach((b) => b.onclick = () => (location.hash = b.dataset.go === "creer" ? "" : "#" + b.dataset.go));
 $("#home").onclick = (e) => { e.preventDefault(); location.hash = ""; };
 addEventListener("hashchange", route);
+compter();
+document.addEventListener("visibilitychange", () => { if (!document.hidden) compter(); });
 // Retour depuis le lien reçu par e-mail
 const retour = new URLSearchParams(location.hash.slice(1));
 let avis = "";

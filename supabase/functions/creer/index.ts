@@ -21,32 +21,12 @@ const json = (b: unknown, s = 200) =>
   new Response(JSON.stringify(b), { status: s, headers: { ...cors, "Content-Type": "application/json" } });
 const fluxHeaders = { ...cors, "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-cache" };
 
-const SYSTEME = `Tu es le moteur de création d'Imagine. Tu fabriques des sites et des applis web complets à partir de la description d'une personne qui ne connaît rien à la technique.
-
-Règles de sortie :
-- Réponds UNIQUEMENT avec un fichier HTML complet, de <!doctype html> à </html>. Aucun texte avant ou après, pas de bloc de code markdown.
-- Tout dans un seul fichier : CSS dans <style>, JavaScript dans <script>. Polices Google Fonts autorisées. Aucune autre ressource externe sauf images de https://images.unsplash.com si utile.
-- Code compact : vise 25 000 à 35 000 caractères au total. Pas de commentaires, pas de répétitions ; les listes (produits, dates…) sont dans un tableau JavaScript affiché par une boucle.
-- Le site doit fonctionner tout de suite dans un aperçu : boutons, menus, onglets, formulaires (sans serveur : messages de confirmation simulés, données gardées dans localStorage entouré de try/catch).
-- Pensé d'abord pour téléphone (responsive), beau, moderne, lisible, contrastes suffisants, en français sauf demande contraire.
-- Contenu réaliste et cohérent avec la demande (pas de lorem ipsum). Si une info manque (nom, prix, dates), invente des exemples crédibles et faciles à remplacer. N'invente jamais de faux avis clients.
-- Mets un <title> court qui nomme le projet.
-- Refuse les projets d'arnaque ou illégaux : imitation du site d'une vraie marque, banque ou administration, fausse page de connexion ou de paiement, vente de produits interdits. Dans ce cas, réponds uniquement : REFUS`;
-
-const RETOUCHE = `Tu modifies un site web existant écrit en un seul fichier HTML. Réponds UNIQUEMENT avec des blocs de remplacement, sans aucun autre texte :
-
-<<<<<<< CHERCHE
-lignes exactes du fichier actuel
-=======
-nouvelles lignes
->>>>>>> REMPLACE
-
-Règles :
-- Le texte sous CHERCHE est copié à l'identique (espaces et retours à la ligne compris) et n'apparaît qu'une seule fois dans le fichier : ajoute une ligne voisine si besoin.
-- Fais des blocs courts, un par endroit à changer, dans l'ordre du fichier. Ne touche à rien d'autre.
-- Pour ajouter, cherche une ligne existante et remets-la dans le remplacement avec la nouveauté.
-- Si la demande oblige à refaire la plus grande partie du site, réponds uniquement : TOUT
-- Si la demande transforme le site en arnaque ou en contenu illégal, réponds uniquement : REFUS`;
+// Les consignes données à l'IA sont dans la table "consignes" (clés : creer, retouche).
+async function consigne(cle: string) {
+  const { data } = await db.from("consignes").select("texte").eq("cle", cle).maybeSingle();
+  if (!data?.texte) throw new Error("consigne absente : " + cle);
+  return data.texte as string;
+}
 
 const CONTINUE = `Ta réponse a été coupée avant la fin. Reprends le fichier exactement à la ligne qui suit la dernière ligne ci-dessus et termine-le jusqu'à </html>. Ne répète rien de ce qui est déjà écrit, n'ajoute aucun commentaire ni bloc de code markdown : ta réponse sera collée directement à la suite.`;
 
@@ -137,13 +117,14 @@ function etape(p: Projet) {
         db.from("projects").update({ travail: { ...p.travail, debut: 0 }, ...extra }).eq("id", p.id);
       envoie({ debut: { id: p.id, token: p.edit_token } });
       try {
+        const system = await consigne(court ? "retouche" : "creer");
         const messages: unknown[] = [{ role: "user", content: demandeDe(p) }];
         if (debut.trim()) messages.push({ role: "assistant", content: debut.trimEnd() }, { role: "user", content: CONTINUE });
         const r = await fetch("https://api.anthropic.com/v1/messages", {
           method: "POST",
           signal: stop.signal,
           headers: { "x-api-key": Deno.env.get("ANTHROPIC_API_KEY") ?? "", "anthropic-version": "2023-06-01", "content-type": "application/json" },
-          body: JSON.stringify({ model: MODEL, max_tokens: TOKENS_ETAPE, stream: true, system: court ? RETOUCHE : SYSTEME, output_config: { effort: debut ? "low" : "medium" }, messages }),
+          body: JSON.stringify({ model: MODEL, max_tokens: TOKENS_ETAPE, stream: true, system, output_config: { effort: debut ? "low" : "medium" }, messages }),
         });
         if (!r.ok || !r.body) {
           const t = await r.text();
