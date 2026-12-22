@@ -89,6 +89,11 @@ nav.bar button[aria-current=page]{font-weight:700;color:var(--accentText)}
 .full .fb{padding:calc(8px + env(safe-area-inset-top)) 12px 8px;background:var(--bg);display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border)}
 .full iframe{flex:1;width:100%;border:0}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.adr{display:flex;align-items:center;background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:0 14px;color:var(--muted);font-size:14px}
+.adr input{flex:1;min-width:0;border:0;background:transparent;color:var(--text);font:600 16px Inter,system-ui,sans-serif;height:48px;padding:0}
+.champ{border:1px solid var(--border);background:var(--bg);color:var(--text);border-radius:14px;height:50px;padding:0 14px;font:16px Inter,system-ui,sans-serif;width:100%}
+.foot .ok{font-size:15px;font-weight:700;color:var(--text)}.url{color:var(--accentText);font-weight:600;font-size:14px;text-align:center;overflow-wrap:anywhere;padding:6px 0}
+.pill.mid{justify-content:center;min-height:48px;padding:0 14px}.foot .go{flex:none}.card .go{flex:none}
 .hidden{display:none!important}
 </style>
 </head>
@@ -107,8 +112,14 @@ nav.bar button[aria-current=page]{font-weight:700;color:var(--accentText)}
   <button type="button" data-go="projets"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>Mes projets</button>
   <button type="button" data-go="compte"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/></svg>Compte</button>
 </nav>
+<script src="cadre.js"></script>
 <script>
 const API = "https://ojvtvkfuhqxzgktinoli.supabase.co/functions/v1/creer";
+const API2 = "https://ojvtvkfuhqxzgktinoli.supabase.co/functions/v1/publier";
+const AUTH = "https://ojvtvkfuhqxzgktinoli.supabase.co/auth/v1/";
+const CLE = "sb_publishable_QK7Xh8EgtnUyjiJqwzS9jw_XnE5MDIl"; // clé publique, faite pour être visible
+const ICI = location.origin + location.pathname.replace(/index\.html$/, "");
+const lienSite = (slug) => ICI + "s/?" + slug;
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const store = {
@@ -174,6 +185,37 @@ const mine = () => store.get("imagine_projets", []);
 function saveMine(p) {
   const l = mine().filter((x) => x.id !== p.id);
   l.unshift(p); store.set("imagine_projets", l.slice(0, 50));
+}
+
+/* ---------- Compte (connexion par lien reçu par e-mail) ---------- */
+async function auth(chemin, corps, jeton) {
+  const r = await fetch(AUTH + chemin, { method: "POST", headers: { "content-type": "application/json", apikey: CLE, ...(jeton ? { authorization: "Bearer " + jeton } : {}) }, body: JSON.stringify(corps || {}) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error(j.msg || j.error_description || "Erreur"); e.code = r.status; throw e; }
+  return j;
+}
+const garde = (j) => store.set("imagine_session", { jeton: j.access_token, suite: j.refresh_token, fin: Date.now() + (j.expires_in - 60) * 1000 });
+async function jeton() {
+  const s = store.get("imagine_session", null);
+  if (!s) return null;
+  if (Date.now() < s.fin) return s.jeton;
+  try { const j = await auth("token?grant_type=refresh_token", { refresh_token: s.suite }); garde(j); return j.access_token; }
+  catch (e) { if (e.code >= 400 && e.code < 500 && e.code !== 429) store.set("imagine_session", null); return null; }
+}
+async function publier(body) {
+  const j = await jeton();
+  const r = await fetch(API2, { method: "POST", headers: { "content-type": "application/json", ...(j ? { authorization: "Bearer " + j } : {}) }, body: JSON.stringify(body) });
+  const d = await r.json();
+  if (d.deconnecte) store.set("imagine_session", null);
+  if (d.erreur) throw new Error(d.erreur);
+  return d;
+}
+async function synchro() {
+  const d = await publier({ action: "mes_projets", projets: mine().map((p) => ({ id: p.id, token: p.token })) });
+  const vus = new Set(d.projets.map((p) => p.id));
+  store.set("imagine_projets", [...d.projets.map((p) => ({ ...p, title: p.title || "Mon projet" })), ...mine().filter((p) => !vus.has(p.id))].slice(0, 50));
+  store.set("imagine_email", d.email);
+  return d;
 }
 
 /* ---------- Appel au moteur ---------- */
@@ -288,7 +330,7 @@ function ecranConstruction(idee, modif, reprise) {
     <h1>${esc(modif ? modif.title || "Votre projet" : (idee.length > 70 ? idee.slice(0, 67) + "…" : idee))}</h1>
   </div>
   <div class="prog">
-    <div class="l"><span id="reste">Environ 2 minutes</span><b id="pct">0 %</b></div>
+    <div class="l"><span id="reste">${modif ? "Environ 1 minute" : "Environ 2 minutes"}</span><b id="pct">0 %</b></div>
     <div class="track" role="progressbar" aria-label="Avancement" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="bar"><div class="fill" id="fill" style="width:2%"></div></div>
   </div>
   <div class="steps" id="steps">${ETAPES.map(([t], i) => `<div class="s ${i === 0 ? "now" : ""}"><span class="dot"></span><p>${t}</p></div>`).join("")}</div>
@@ -296,10 +338,10 @@ function ecranConstruction(idee, modif, reprise) {
   let n = 0;
   const maj = () => {
     if (moi !== tour || !$("#pct")) return;
-    const p = Math.min(96, Math.round(4 + (n / 34000) * 92));
+    const p = Math.min(96, Math.round(4 + (n / (modif ? 3500 : 34000)) * 92));
     $("#pct").textContent = p + " %"; $("#fill").style.width = p + "%"; $("#bar").setAttribute("aria-valuenow", p);
-    $("#reste").textContent = p > 85 ? "Presque fini…" : p > 50 ? "Encore un peu…" : "Environ 2 minutes";
-    const idx = ETAPES.reduce((a, [, s], i) => (n >= s ? i : a), 0);
+    $("#reste").textContent = p > 85 ? "Presque fini…" : p > 50 ? "Encore un peu…" : modif ? "Environ 1 minute" : "Environ 2 minutes";
+    const idx = ETAPES.reduce((a, [, s], i) => (n >= (modif ? s / 10 : s) ? i : a), 0);
     document.querySelectorAll("#steps .s").forEach((el, i) => {
       el.className = "s " + (i < idx ? "done" : i === idx ? "now" : "");
       el.querySelector(".dot").innerHTML = i < idx ? IC.check : "";
@@ -330,7 +372,7 @@ async function ecranApercu(id, msg) {
     <p class="kicker" style="margin-top:12px">✓ Aperçu prêt</p>
     <h1 style="font-size:26px">${esc(p.title || "Votre projet")}</h1>
   </div>
-  <div class="frame"><iframe title="Aperçu de ${esc(p.title || "votre projet")}" sandbox="allow-scripts allow-forms allow-modals allow-popups" id="pv"></iframe></div>
+  <div class="frame"><iframe title="Aperçu de ${esc(p.title || "votre projet")}" id="pv"></iframe></div>
   <button class="link" id="big" type="button">Ouvrir l'aperçu en grand ›</button>
   ${moi ? `
   <p class="err ${msg ? "" : "hidden"}" id="errbox" role="alert" style="margin:6px 20px 0">${esc(msg || "")}</p>
@@ -341,18 +383,15 @@ async function ecranApercu(id, msg) {
     <button type="button" class="mic" id="mic" aria-label="Dicter" aria-pressed="false">${IC.mic}</button>
     <button type="button" class="send" id="send" aria-label="Envoyer le changement">${IC.send}</button>
   </div>
-  <div class="foot">
-    <p>Tout compris : nom de domaine, hébergement, e-mails, mise en ligne.</p>
-    <button class="go" id="valider" type="button">Valider et mettre en ligne</button>
-  </div>` : ""}`;
-  $("#pv").srcdoc = p.html;
+  <div class="foot" id="ligne"></div>` : ""}`;
+  afficherSite($("#pv"), p.html, "apercu_" + id);
   $("#back").onclick = () => (location.hash = "#projets");
   $("#big").onclick = () => {
     const d = document.createElement("div");
     d.className = "full";
-    d.innerHTML = `<div class="fb"><b>${esc(p.title || "Aperçu")}</b><button class="pill" type="button" id="close">Fermer</button></div><iframe title="Aperçu en grand" sandbox="allow-scripts allow-forms allow-modals allow-popups"></iframe>`;
+    d.innerHTML = `<div class="fb"><b>${esc(p.title || "Aperçu")}</b><button class="pill" type="button" id="close">Fermer</button></div><iframe title="Aperçu en grand"></iframe>`;
     document.body.appendChild(d);
-    d.querySelector("iframe").srcdoc = p.html;
+    afficherSite(d.querySelector("iframe"), p.html, "apercu_" + id);
     d.querySelector("#close").onclick = () => d.remove();
     d.querySelector("#close").focus();
   };
@@ -367,10 +406,45 @@ async function ecranApercu(id, msg) {
   $("#send").onclick = envoyer;
   inp.onkeydown = (e) => { if (e.key === "Enter") envoyer(); };
   $("#mic").onclick = () => dicter($("#mic"), inp, (t) => { etat.textContent = t; etat.classList.toggle("hidden", !t); });
-  $("#valider").onclick = () => {
-    const e = $("#errbox");
-    e.textContent = "Bientôt : le paiement et la mise en ligne automatique arrivent dans la prochaine étape.";
-    e.classList.remove("hidden");
+  blocEnLigne(p, moi);
+}
+
+/* ---------- Mise en ligne ---------- */
+const enAdresse = (t) => String(t || "").split(/ [–|·:-] /)[0].normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 40).replace(/^-+|-+$/g, "");
+function blocEnLigne(p, moi, info) {
+  const z = $("#ligne"); if (!z) return;
+  const dit = (t) => { const e = $("#lmsg"); e.textContent = t; e.classList.toggle("hidden", !t); };
+  const agir = async (b, attente, corps, fini) => {
+    b.disabled = true; const avant = b.textContent; b.textContent = attente; dit("");
+    try { fini(await publier({ id: p.id, token: moi.token, ...corps })); }
+    catch (e) { b.disabled = false; b.textContent = avant; dit(e instanceof TypeError ? "Connexion impossible, réessayez." : e.message); }
+  };
+  if (!p.publie_le) {
+    z.innerHTML = `
+    <label class="lab" for="adr">Adresse de votre site</label>
+    <div class="adr"><span>…/s/?</span><input id="adr" maxlength="40" autocapitalize="none" autocorrect="off" spellcheck="false" value="${esc(p.slug || enAdresse(p.title))}"></div>
+    <p class="err hidden" id="lmsg" role="alert"></p>
+    <button class="go" id="valider" type="button">Valider et mettre en ligne</button>
+    <p>Gratuit pendant les essais. Votre propre nom de domaine arrive bientôt.</p>`;
+    $("#valider").onclick = () => agir($("#valider"), "Mise en ligne…", { action: "publier", slug: enAdresse($("#adr").value) }, (d) => blocEnLigne({ ...p, slug: d.slug, publie_le: d.publie_le }, moi, "Votre site est en ligne !"));
+    return;
+  }
+  const url = lienSite(p.slug), retard = Date.parse(p.updated_at) > Date.parse(p.publie_le);
+  z.innerHTML = `
+    <p class="ok" role="status">✓ ${esc(info || (retard ? "En ligne, mais vos derniers changements n'y sont pas encore." : "Votre site est en ligne."))}</p>
+    <a class="url" href="${esc(url)}" target="_blank" rel="noopener">${esc(url.replace("https://", ""))}</a>
+    <p class="err hidden" id="lmsg" role="alert"></p>
+    ${retard ? '<button class="go" id="maj" type="button">Mettre à jour le site en ligne</button>' : ""}
+    <button class="${retard ? "pill mid" : "go"}" id="partage" type="button">Partager le lien</button>
+    <button class="link" id="retirer" type="button">Retirer le site d'internet</button>`;
+  $("#partage").onclick = async () => {
+    try { if (navigator.share) await navigator.share({ title: p.title || "Mon site", url }); else { await navigator.clipboard.writeText(url); $("#partage").textContent = "Lien copié ✓"; } } catch {}
+  };
+  if (retard) $("#maj").onclick = () => agir($("#maj"), "Mise à jour…", { action: "publier" }, (d) => blocEnLigne({ ...p, publie_le: d.publie_le }, moi, "Votre site est à jour."));
+  let sur = false;
+  $("#retirer").onclick = () => {
+    if (!sur) { sur = true; $("#retirer").textContent = "Touchez encore pour confirmer"; return; }
+    agir($("#retirer"), "Retrait…", { action: "retirer" }, () => blocEnLigne({ ...p, publie_le: null }, moi));
   };
 }
 
@@ -384,11 +458,38 @@ function ecranProjets() {
   document.querySelectorAll(".item").forEach((b) => b.onclick = () => (location.hash = "#p/" + b.dataset.id));
 }
 
-function ecranCompte() {
+function ecranCompte(msg) {
   setNav("compte");
+  const co = store.get("imagine_session", null);
   $("#view").innerHTML = `
-  <div class="top"><h1 style="font-size:30px">Compte</h1></div>
-  <p class="note">Bientôt : connexion par e-mail pour retrouver vos projets sur tous vos appareils, et suivi de vos sites en ligne.<br><br>Pour l'instant, vos projets sont gardés sur ce téléphone.</p>`;
+  <div class="top"><h1 style="font-size:30px">Compte</h1></div>` + (co ? `
+  <div class="card"><p class="lab">Connecté</p><b id="mail">${esc(store.get("imagine_email", "") || "…")}</b>
+  <p class="lab" id="cmsg" role="status">Synchronisation de vos projets…</p>
+  <button class="pill mid" id="sortir" type="button">Se déconnecter</button></div>` : `
+  <div class="card"><p class="lab" style="font-size:14px;margin:0">Retrouvez vos projets sur tous vos appareils. Pas de mot de passe : vous recevez un lien par e-mail.</p>
+  <label class="lab" for="em">Votre e-mail</label><input class="champ" id="em" type="email" autocomplete="email" inputmode="email" placeholder="vous@exemple.fr">
+  <p class="lab ${msg ? "" : "hidden"}" id="cmsg" role="status" style="font-size:14px">${esc(msg || "")}</p>
+  <button class="go" id="envoi" type="button">Recevoir mon lien</button></div>`);
+  const dit = (t) => { const e = $("#cmsg"); if (e) { e.textContent = t; e.classList.toggle("hidden", !t); } };
+  if (co) {
+    synchro().then((d) => { if ($("#mail")) { $("#mail").textContent = d.email; dit(d.projets.length + (d.projets.length > 1 ? " projets enregistrés" : " projet enregistré") + " dans votre compte"); } })
+      .catch((e) => { if (!store.get("imagine_session", null)) { if ($("#mail")) ecranCompte("Votre connexion a expiré, reconnectez-vous."); } else dit("Synchronisation impossible pour le moment."); });
+    $("#sortir").onclick = async () => {
+      // On vérifie d'abord que tout est bien enregistré dans le compte avant de vider ce téléphone
+      try { await synchro(); } catch { if (store.get("imagine_session", null)) return dit("Connexion impossible : réessayez pour ne perdre aucun projet."); return ecranCompte("Votre connexion a expiré, reconnectez-vous."); }
+      const j = await jeton(); if (j) auth("logout?scope=local", {}, j).catch(() => {});
+      for (const k of ["imagine_session", "imagine_email"]) store.set(k, null);
+      store.set("imagine_projets", []); ecranCompte("Vous êtes déconnecté. Vos projets sont gardés dans votre compte.");
+    };
+    return;
+  }
+  $("#envoi").onclick = async () => {
+    const email = $("#em").value.trim();
+    if (!/^\S+@\S+\.\S+$/.test(email)) return dit("Écrivez une adresse e-mail valide.");
+    $("#envoi").disabled = true; dit("Envoi…");
+    try { await auth("otp?redirect_to=" + encodeURIComponent(ICI), { email, create_user: true }); dit("C'est envoyé. Ouvrez l'e-mail sur ce téléphone et touchez le lien. Pensez à regarder dans les indésirables."); }
+    catch (e) { $("#envoi").disabled = false; dit(e.code === 429 ? "Trop de demandes. Réessayez dans quelques minutes." : "L'e-mail n'a pas pu être envoyé. Réessayez plus tard."); }
+  };
 }
 
 function route() {
@@ -402,8 +503,18 @@ function route() {
 document.querySelectorAll("nav.bar button").forEach((b) => b.onclick = () => (location.hash = b.dataset.go === "creer" ? "" : "#" + b.dataset.go));
 $("#home").onclick = (e) => { e.preventDefault(); location.hash = ""; };
 addEventListener("hashchange", route);
+// Retour depuis le lien reçu par e-mail
+const retour = new URLSearchParams(location.hash.slice(1));
+let avis = "";
+if (retour.get("access_token")) {
+  garde({ access_token: retour.get("access_token"), refresh_token: retour.get("refresh_token"), expires_in: +retour.get("expires_in") || 3600 });
+  history.replaceState(null, "", location.pathname + "#compte");
+} else if (retour.get("error")) {
+  avis = "Ce lien a expiré ou a déjà servi. Demandez-en un nouveau."; history.replaceState(null, "", location.pathname + "#compte");
+}
 const enCours = store.get("imagine_encours", null);
 if (enCours && Date.now() - enCours.date < 86400000) ecranConstruction(enCours.idee, enCours.modif, enCours);
+else if (avis) ecranCompte(avis);
 else route();
 </script>
 </body>

@@ -30,7 +30,23 @@ Règles de sortie :
 - Le site doit fonctionner tout de suite dans un aperçu : boutons, menus, onglets, formulaires (sans serveur : messages de confirmation simulés, données gardées dans localStorage entouré de try/catch).
 - Pensé d'abord pour téléphone (responsive), beau, moderne, lisible, contrastes suffisants, en français sauf demande contraire.
 - Contenu réaliste et cohérent avec la demande (pas de lorem ipsum). Si une info manque (nom, prix, dates), invente des exemples crédibles et faciles à remplacer. N'invente jamais de faux avis clients.
-- Mets un <title> court qui nomme le projet.`;
+- Mets un <title> court qui nomme le projet.
+- Refuse les projets d'arnaque ou illégaux : imitation du site d'une vraie marque, banque ou administration, fausse page de connexion ou de paiement, vente de produits interdits. Dans ce cas, réponds uniquement : REFUS`;
+
+const RETOUCHE = `Tu modifies un site web existant écrit en un seul fichier HTML. Réponds UNIQUEMENT avec des blocs de remplacement, sans aucun autre texte :
+
+<<<<<<< CHERCHE
+lignes exactes du fichier actuel
+=======
+nouvelles lignes
+>>>>>>> REMPLACE
+
+Règles :
+- Le texte sous CHERCHE est copié à l'identique (espaces et retours à la ligne compris) et n'apparaît qu'une seule fois dans le fichier : ajoute une ligne voisine si besoin.
+- Fais des blocs courts, un par endroit à changer, dans l'ordre du fichier. Ne touche à rien d'autre.
+- Pour ajouter, cherche une ligne existante et remets-la dans le remplacement avec la nouveauté.
+- Si la demande oblige à refaire la plus grande partie du site, réponds uniquement : TOUT
+- Si la demande transforme le site en arnaque ou en contenu illégal, réponds uniquement : REFUS`;
 
 const CONTINUE = `Ta réponse a été coupée avant la fin. Reprends le fichier exactement à la ligne qui suit la dernière ligne ci-dessus et termine-le jusqu'à </html>. Ne répète rien de ce qui est déjà écrit, n'ajoute aucun commentaire ni bloc de code markdown : ta réponse sera collée directement à la suite.`;
 
@@ -76,14 +92,27 @@ function colle(debut: string, suite: string) {
   return debut + s;
 }
 
+// Applique les retouches ; renvoie null si une seule ne tombe pas juste (on refera alors le fichier entier).
+function retouche(html: string, reponse: string) {
+  const blocs = [...reponse.replace(/\r/g, "").matchAll(/<<<<<<< CHERCHE\n([\s\S]*?)\n=======\n([\s\S]*?)\n?>>>>>>> REMPLACE/g)];
+  if (!blocs.length || blocs.length !== reponse.split("<<<<<<< CHERCHE").length - 1) return null;
+  let s = html;
+  for (const [, a, n] of blocs) {
+    if (!a.trim() || s.split(a).length !== 2) return null;
+    s = s.replace(a, () => n);
+  }
+  return complet(s) ? s : null;
+}
+
 function titreDe(html: string) {
   const m = html.match(/<title>([^<]{1,120})<\/title>/i);
   return m ? m[1].trim() : null;
 }
 
-type Projet = { id: string; edit_token: string; kind: string; prompt: string; html: string | null; partiel: string | null; versions: number; travail: { type: string; demande?: string; etape: number; debut: number } | null };
+type Projet = { id: string; edit_token: string; kind: string; prompt: string; html: string | null; partiel: string | null; versions: number; travail: { type: string; mode?: string; demande?: string; etape: number; debut: number } | null };
 
 function demandeDe(p: Projet) {
+  if (p.travail?.mode === "retouche") return `Fichier HTML actuel :\n\n${p.html}\n\nChangement demandé par la personne :\n${p.travail.demande}`;
   if (p.travail?.type === "modifier") {
     return `Voici le fichier HTML actuel du projet :\n\n${p.html}\n\nLa personne demande ce changement :\n${p.travail.demande}\n\nRenvoie le fichier HTML complet mis à jour, en gardant tout le reste identique.`;
   }
@@ -99,7 +128,8 @@ function etape(p: Projet) {
       // Si le téléphone se déconnecte, on continue et on enregistre quand même.
       const envoie = (o: unknown) => { try { ctrl.enqueue(enc.encode(JSON.stringify(o) + "\n")); } catch { /* téléphone parti */ } };
       const t0 = Date.now();
-      const debut = jusquaLigne(p.partiel ?? "");
+      const court = p.travail?.mode === "retouche";
+      const debut = court ? "" : jusquaLigne(p.partiel ?? "");
       const stop = new AbortController();
       const minuteur = setTimeout(() => stop.abort(), DUREE_ETAPE);
       let tout = "", arret = "", entree = 0, sortie = 0, sauve = Date.now();
@@ -113,7 +143,7 @@ function etape(p: Projet) {
           method: "POST",
           signal: stop.signal,
           headers: { "x-api-key": Deno.env.get("ANTHROPIC_API_KEY") ?? "", "anthropic-version": "2023-06-01", "content-type": "application/json" },
-          body: JSON.stringify({ model: MODEL, max_tokens: TOKENS_ETAPE, stream: true, system: SYSTEME, output_config: { effort: debut ? "low" : "medium" }, messages }),
+          body: JSON.stringify({ model: MODEL, max_tokens: TOKENS_ETAPE, stream: true, system: court ? RETOUCHE : SYSTEME, output_config: { effort: debut ? "low" : "medium" }, messages }),
         });
         if (!r.ok || !r.body) {
           const t = await r.text();
@@ -144,7 +174,7 @@ function etape(p: Projet) {
                 else if (ev.type === "ping") envoie({ p: 1 });
                 else if (ev.type === "error") { arret = "erreur"; console.error("flux", JSON.stringify(ev).slice(0, 300)); }
               }
-              if (tout && Date.now() - sauve > 15000) {
+              if (!court && tout && Date.now() - sauve > 15000) {
                 sauve = Date.now();
                 await db.from("projects").update({ partiel: colle(debut, tout) }).eq("id", p.id);
               }
@@ -154,15 +184,21 @@ function etape(p: Projet) {
             arret = stop.signal.aborted ? "temps" : "coupure";
           }
           await db.from("usage_ia").insert({ project_id: p.id, modele: MODEL, entree, sortie, arret, secondes: Math.round((Date.now() - t0) / 1000) });
-          const texte = colle(debut, tout);
-          if (arret === "refusal") {
+          const neuf = court && arret === "end_turn" ? retouche(p.html!, tout) : null;
+          const texte = court ? neuf ?? "" : colle(debut, tout);
+          if (arret === "refusal" || /^\s*REFUS\b/.test(tout)) {
             await db.from("projects").update({ travail: null, partiel: null, status: p.html ? "ready" : "refuse" }).eq("id", p.id);
-            envoie({ erreur: "L'IA ne peut pas réaliser ce projet. Décrivez-le autrement." });
+            envoie({ erreur: "Imagine ne peut pas réaliser cette demande. Décrivez-la autrement." });
           } else if (complet(texte)) {
             const html = nettoie(texte);
             const { error } = await db.from("projects").update({ html, title: titreDe(html), status: "ready", versions: (p.versions ?? 0) + 1, partiel: null, travail: null, updated_at: new Date().toISOString() }).eq("id", p.id);
             if (error) throw error;
             envoie({ fin: { id: p.id, token: p.edit_token } });
+          } else if (court) {
+            // La retouche n'est pas applicable telle quelle : on réécrit le fichier entier à l'étape suivante
+            console.log("retouche impossible", arret, tout.slice(0, 200));
+            await db.from("projects").update({ travail: { ...p.travail, mode: "complet", debut: 0 }, partiel: null }).eq("id", p.id);
+            envoie({ suite: true });
           } else if ((p.travail?.etape ?? 1) >= ETAPES_MAX) {
             await db.from("projects").update({ travail: null, partiel: null, status: p.html ? "ready" : "echec" }).eq("id", p.id);
             envoie({ erreur: "Ce projet est trop gros pour être créé en une fois. Décrivez une version plus simple, puis ajoutez le reste ensuite." });
@@ -173,7 +209,7 @@ function etape(p: Projet) {
         }
       } catch (e) {
         console.error(e);
-        await libere(tout ? { partiel: colle(debut, tout) } : {});
+        await libere(tout && !court ? { partiel: colle(debut, tout) } : {});
         envoie(stop.signal.aborted ? { suite: true } : { erreur: "Erreur pendant la création, réessayez." });
       }
       clearTimeout(minuteur);
@@ -191,7 +227,7 @@ Deno.serve(async (req) => {
     const action = b.action;
 
     if (action === "voir") {
-      const { data } = await db.from("projects").select("id,title,html,kind,prompt,status,updated_at").eq("id", b.id).maybeSingle();
+      const { data } = await db.from("projects").select("id,title,html,kind,status,updated_at,slug,publie_le").eq("id", b.id).maybeSingle();
       if (!data) return json({ erreur: "Projet introuvable." }, 404);
       if (!data.html) return json({ erreur: "Ce projet n'est pas terminé." }, 409);
       return json(data);
@@ -241,7 +277,7 @@ Deno.serve(async (req) => {
       const q = await quota(h);
       if (q) return json({ erreur: q }, 429);
       await db.from("gen_log").insert({ ip_hash: h, action });
-      const travail = { type: "modifier", demande, etape: 1, debut: Date.now() };
+      const travail = { type: "modifier", mode: "retouche", demande, etape: 1, debut: Date.now() };
       const { error } = await db.from("projects").update({ travail, partiel: null }).eq("id", p.id);
       if (error) throw error;
       return new Response(etape({ ...p, travail, partiel: null } as Projet), { headers: fluxHeaders });

@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Imagine</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;height:100%}
+body{display:flex;flex-direction:column;height:100dvh;background:#fff;color:#2a1f17;font:16px/1.5 system-ui,sans-serif}
+iframe{flex:1;width:100%;border:0;min-height:0}
+footer{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:0 14px max(0px,env(safe-area-inset-bottom));font-size:13px;background:#fbf6ef;border-top:1px solid #eadfd0}
+footer a,footer button{color:#6b5847;background:none;border:0;font:inherit;padding:8px 0;min-height:36px;text-decoration:none;cursor:pointer}
+#msg{margin:auto;padding:24px;text-align:center;max-width:420px}
+dialog{border:0;border-radius:20px;padding:22px;width:min(92vw,400px);color:inherit}dialog::backdrop{background:rgba(30,20,10,.5)}
+h2{margin:0 0 8px;font-size:20px}textarea{width:100%;font:inherit;padding:12px;border:1px solid #cdbda9;border-radius:12px}
+.b{display:flex;gap:10px;justify-content:flex-end;margin-top:14px}.b button{font:inherit;padding:10px 16px;border-radius:12px;border:1px solid #cdbda9;background:#fff;color:inherit;min-height:44px}.b .ok{background:#b5451b;border-color:#b5451b;color:#fff}
+</style>
+</head>
+<body>
+<p id="msg" role="status">Chargement…</p>
+<iframe id="f" hidden title="Site"></iframe>
+<footer><a href="../">Créé avec Imagine</a><button type="button" id="sig" hidden>Signaler ce site</button></footer>
+<dialog id="d"><form method="dialog"><h2>Signaler ce site</h2><label for="m">Quel est le problème ? (arnaque, contenu illégal, copie…)</label><textarea id="m" rows="4" maxlength="1000"></textarea><p id="r" role="status"></p><div class="b"><button value="non">Fermer</button><button type="button" class="ok" id="env">Envoyer</button></div></form></dialog>
+<script src="../cadre.js"></script>
+<script>
+const API = "https://ojvtvkfuhqxzgktinoli.supabase.co/functions/v1/publier";
+const $ = (i) => document.getElementById(i);
+const slug = decodeURIComponent(location.search.slice(1).split("&")[0].replace(/=$/, ""));
+const appel = (b) => fetch(API, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }).then((r) => r.json());
+(slug ? appel({ action: "site", slug }) : Promise.resolve({ erreur: "Adresse incomplète." })).then((j) => {
+  if (j.erreur) { $("msg").textContent = j.erreur; return; }
+  document.title = j.titre || "Site"; $("f").title = document.title;
+  $("msg").remove(); $("f").hidden = false; $("sig").hidden = false;
+  afficherSite($("f"), j.html, "site_" + slug);
+}).catch(() => { $("msg").textContent = "Impossible de charger le site. Vérifiez votre connexion."; });
+$("sig").onclick = () => { $("r").textContent = ""; $("d").showModal(); };
+$("env").onclick = async () => {
+  const j = await appel({ action: "signaler", slug, motif: $("m").value }).catch(() => ({ erreur: "Envoi impossible, réessayez." }));
+  $("r").textContent = j.erreur || "Merci, votre signalement est enregistré."; if (!j.erreur) $("m").value = "";
+};
+</script>
+</body>
+</html>
