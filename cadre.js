@@ -19,6 +19,18 @@
       if (/^(tel|mailto|sms):/i.test(h)) { e.preventDefault(); parent.postMessage({ imagine: "lien", h }, "*"); }
       else if (/^https?:/i.test(h)) { a.target = "_blank"; a.rel = "noopener"; }
     }, true);
+    // Liens internes (#produits, index.html, vide) : sans ça, le téléphone chargerait la page Imagine dans le cadre.
+    addEventListener("click", (e) => {
+      const a = e.target.closest && e.target.closest("a[href]"); if (!a || e.defaultPrevented) return;
+      const h = a.getAttribute("href").trim();
+      if (/^[a-z][a-z0-9+.-]*:/i.test(h) || h.startsWith("//")) return;
+      e.preventDefault();
+      const i = h.indexOf("#"), id = i < 0 ? "" : decodeURIComponent(h.slice(i + 1));
+      if (id) { try { location.hash = id; } catch (x) {} }
+      const c = id && (document.getElementById(id) || document.getElementsByName(id)[0]);
+      if (c) c.scrollIntoView({ behavior: "smooth" }); else if (!id || id === "top") scrollTo({ top: 0, behavior: "smooth" });
+    });
+    addEventListener("submit", (e) => { if (!e.defaultPrevented) e.preventDefault(); });
   };
   window.afficherSite = function (iframe, html, cle) {
     const k = "imagine_mem_" + cle; let init = {};
