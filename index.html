@@ -177,15 +177,14 @@ function saveMine(p) {
 }
 
 /* ---------- Appel au moteur ---------- */
-async function lancer(body, onText) {
+// Une création se fait en une ou plusieurs étapes : si l'IA s'arrête avant la fin ou si la
+// connexion coupe, on redemande la suite jusqu'à ce que le projet soit complet.
+const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
+async function etape(body, onText, onDebut) {
   const r = await fetch(API, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-  const type = r.headers.get("content-type") || "";
-  if (!type.includes("ndjson")) {
-    const j = await r.json().catch(() => ({}));
-    throw new Error(j.erreur || "Erreur, réessayez.");
-  }
+  if (!(r.headers.get("content-type") || "").includes("ndjson")) return r.json();
   const rd = r.body.getReader(), dec = new TextDecoder();
-  let buf = "", fin = null;
+  let buf = "", dernier = {};
   while (true) {
     const { done, value } = await rd.read();
     if (done) break;
@@ -196,12 +195,26 @@ async function lancer(body, onText) {
       if (!l.trim()) continue;
       const m = JSON.parse(l);
       if (m.t) onText(m.t);
-      if (m.erreur) throw new Error(m.erreur);
-      if (m.fin) fin = m.fin;
+      else if (m.debut) onDebut(m.debut);
+      else if (m.fin || m.erreur || m.suite) dernier = m;
     }
   }
-  if (!fin) throw new Error("La connexion a été coupée. Réessayez.");
-  return fin;
+  return dernier;
+}
+async function lancer(body, onText, onDebut) {
+  let ref = body.action === "continuer" ? { id: body.id, token: body.token } : null, coupures = 0;
+  const limite = Date.now() + 15 * 60000;
+  while (Date.now() < limite) {
+    let m;
+    try { m = await etape(body, onText, (d) => { ref = d; onDebut(d); }); coupures = 0; }
+    catch { if (!ref || ++coupures > 8) throw new Error("La connexion a été coupée. Vérifiez votre réseau et réessayez."); m = {}; await pause(3000); }
+    if (m.erreur) { const e = new Error(m.erreur); e.final = true; throw e; }
+    if (m.fin) return m.fin;
+    if (!ref) throw new Error("La connexion a été coupée. Réessayez.");
+    if (m.attente) await pause(5000);
+    body = { action: "continuer", id: ref.id, token: ref.token };
+  }
+  throw new Error("La création prend trop de temps. Réessayez plus tard.");
 }
 async function voir(id) {
   const r = await fetch(API, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "voir", id }) });
@@ -265,7 +278,9 @@ const ETAPES = [
   ["Construire le site", 6000],
   ["Préparer l'aperçu", 24000],
 ];
-function ecranConstruction(idee, modif) {
+let tour = 0; // évite qu'une ancienne création change l'écran d'une autre
+function ecranConstruction(idee, modif, reprise) {
+  const moi = ++tour;
   setNav("projets");
   $("#view").innerHTML = `
   <div class="top">
@@ -273,31 +288,34 @@ function ecranConstruction(idee, modif) {
     <h1>${esc(modif ? modif.title || "Votre projet" : (idee.length > 70 ? idee.slice(0, 67) + "…" : idee))}</h1>
   </div>
   <div class="prog">
-    <div class="l"><span id="reste">Environ 1 minute</span><b id="pct">0 %</b></div>
+    <div class="l"><span id="reste">Environ 2 minutes</span><b id="pct">0 %</b></div>
     <div class="track" role="progressbar" aria-label="Avancement" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="bar"><div class="fill" id="fill" style="width:2%"></div></div>
   </div>
   <div class="steps" id="steps">${ETAPES.map(([t], i) => `<div class="s ${i === 0 ? "now" : ""}"><span class="dot"></span><p>${t}</p></div>`).join("")}</div>
-  <p class="note">Restez sur cette page pendant la création (environ une minute).</p>`;
+  <p class="note">Comptez 1 à 3 minutes. Si la connexion coupe ou si vous fermez la page, la création reprendra à votre retour.</p>`;
   let n = 0;
   const maj = () => {
-    const p = Math.min(96, Math.round(4 + (n / 26000) * 92));
+    if (moi !== tour || !$("#pct")) return;
+    const p = Math.min(96, Math.round(4 + (n / 34000) * 92));
     $("#pct").textContent = p + " %"; $("#fill").style.width = p + "%"; $("#bar").setAttribute("aria-valuenow", p);
-    $("#reste").textContent = p > 85 ? "Presque fini…" : p > 50 ? "Encore un peu…" : "Environ 1 minute";
+    $("#reste").textContent = p > 85 ? "Presque fini…" : p > 50 ? "Encore un peu…" : "Environ 2 minutes";
     const idx = ETAPES.reduce((a, [, s], i) => (n >= s ? i : a), 0);
     document.querySelectorAll("#steps .s").forEach((el, i) => {
       el.className = "s " + (i < idx ? "done" : i === idx ? "now" : "");
       el.querySelector(".dot").innerHTML = i < idx ? IC.check : "";
     });
   };
-  const body = modif ? { action: "modifier", id: modif.id, token: modif.token, demande: idee } : { action: "creer", kind, idee };
-  lancer(body, (t) => { n += t.length; maj(); })
+  const body = reprise ? { action: "continuer", id: reprise.id, token: reprise.token } : modif ? { action: "modifier", id: modif.id, token: modif.token, demande: idee } : { action: "creer", kind, idee };
+  lancer(body, (t) => { n += t.length; maj(); }, (d) => store.set("imagine_encours", { ...d, idee, modif: modif || null, date: Date.now() }))
     .then(async (fin) => {
       const p = await voir(fin.id);
+      store.set("imagine_encours", null);
       saveMine({ id: fin.id, token: fin.token, title: p.title || "Mon projet", kind: p.kind, date: Date.now() });
       if (!modif) { brouillon = ""; store.set("imagine_brouillon", ""); }
-      location.hash = "#p/" + fin.id;
+      if (moi !== tour) return;
+      if (location.hash === "#p/" + fin.id) ecranApercu(fin.id); else location.hash = "#p/" + fin.id;
     })
-    .catch((e) => modif ? ecranApercu(modif.id, e.message) : ecranCreer(e.message));
+    .catch((e) => { if (e.final) store.set("imagine_encours", null); if (moi !== tour) return; modif ? ecranApercu(modif.id, e.message) : ecranCreer(e.message); });
 }
 
 async function ecranApercu(id, msg) {
@@ -374,6 +392,7 @@ function ecranCompte() {
 }
 
 function route() {
+  tour++;
   const h = location.hash.slice(1);
   if (h.startsWith("p/")) return ecranApercu(h.slice(2));
   if (h === "projets") return ecranProjets();
@@ -383,7 +402,9 @@ function route() {
 document.querySelectorAll("nav.bar button").forEach((b) => b.onclick = () => (location.hash = b.dataset.go === "creer" ? "" : "#" + b.dataset.go));
 $("#home").onclick = (e) => { e.preventDefault(); location.hash = ""; };
 addEventListener("hashchange", route);
-route();
+const enCours = store.get("imagine_encours", null);
+if (enCours && Date.now() - enCours.date < 86400000) ecranConstruction(enCours.idee, enCours.modif, enCours);
+else route();
 </script>
 </body>
 </html>
