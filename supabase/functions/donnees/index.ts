@@ -51,8 +51,8 @@ Deno.serve(async (req) => {
       return json({ r: { membres: count ?? 0, elements: ((data ?? []) as unknown as (Ligne & { collection: string })[]).map((l) => ({ ...montre(l, null), collection: l.collection })) } });
     }
 
-    const { data: site } = await db.from("projects").select("id,publie_html,suspendu").eq("slug", String(b.slug || "")).maybeSingle();
-    if (!site?.publie_html || site.suspendu) return non("Cette appli n'est plus en ligne.", 404);
+    const { data: site } = await db.from("projects").select("id,publie_html,suspendu,actif_jusqua").eq("slug", String(b.slug || "")).maybeSingle();
+    if (!site?.publie_html || site.suspendu || !(Date.parse(site.actif_jusqua) > Date.now())) return non("Cette appli n'est plus en ligne.", 404);
 
     let moi: { id: string; pseudo: string } | null = null;
     const jeton = String(b.jeton || ""), jh = jeton ? await sha(jeton) : "";

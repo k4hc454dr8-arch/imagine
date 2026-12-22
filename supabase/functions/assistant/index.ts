@@ -1,4 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { appelClaude } from "./ia.ts";
 
 // Aide autour de la création : baguette magique, questions avant de commencer, correction automatique après le contrôle.
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
@@ -22,11 +23,7 @@ async function consigne(cle: string) {
 }
 async function claude(system: string, content: string, max_tokens: number, delai: number, project_id: string | null) {
   const t0 = Date.now();
-  const r = await fetch("https://api.anthropic.com/v1/messages", {
-    method: "POST", signal: AbortSignal.timeout(delai),
-    headers: { "x-api-key": Deno.env.get("ANTHROPIC_API_KEY") ?? "", "anthropic-version": "2023-06-01", "content-type": "application/json" },
-    body: JSON.stringify({ model: MODEL, max_tokens, system, output_config: { effort: "low" }, messages: [{ role: "user", content }] }),
-  });
+  const r = await appelClaude({ model: MODEL, max_tokens, system, output_config: { effort: "low" }, messages: [{ role: "user", content }] }, AbortSignal.timeout(delai));
   if (!r.ok) throw new Error("anthropic " + r.status + " " + (await r.text()).slice(0, 300));
   const j = await r.json();
   await db.from("usage_ia").insert({ project_id, modele: MODEL, entree: j.usage?.input_tokens, sortie: j.usage?.output_tokens, arret: j.stop_reason, secondes: Math.round((Date.now() - t0) / 1000) });
@@ -49,13 +46,16 @@ function retouche(html: string, reponse: string) {
   return /<html[\s>]/i.test(s) && /<\/html>/i.test(s) ? s : null;
 }
 const depuis = () => new Date(Date.now() - 86400000).toISOString();
-async function limite(action: string, h: string, parPersonne: number, total: number) {
-  const base = () => db.from("journal").select("id", { count: "exact", head: true }).eq("action", action).gte("created_at", depuis());
-  const { count: moi } = await base().eq("ip_hash", h);
-  const { count: tous } = await base();
-  if ((moi ?? 0) >= parPersonne || (tous ?? 0) >= total) return true;
-  await db.from("journal").insert({ ip_hash: h, action });
-  return false;
+async function client(req: Request) {
+  const t = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
+  if (!t) return null;
+  const { data } = await db.auth.getUser(t);
+  return data.user ?? null;
+}
+async function autorise(user: string, action: string, ip: string) {
+  const { data, error } = await db.rpc("autorise", { p_user: user, p_action: action, p_project: null, p_ip: ip });
+  if (error) throw error;
+  return data as { ok?: boolean; erreur?: string; payer?: boolean };
 }
 
 Deno.serve(async (req) => {
@@ -63,12 +63,15 @@ Deno.serve(async (req) => {
   try {
     const b = await req.json();
     const h = await ipHash(req);
+    const user = await client(req);
+    if (!user) return json({ erreur: "Connectez-vous pour continuer.", connexion: true }, 401);
 
     // Baguette magique : une question à la fois, puis la description du projet
     if (b.action === "baguette") {
       const fil = (Array.isArray(b.fil) ? b.fil : []).slice(0, 10).map((x: { question?: string; reponse?: string }) => ({ q: String(x?.question ?? "").slice(0, 300), r: String(x?.reponse ?? "").slice(0, 500) })).filter((x: { r: string }) => x.r);
       if (!fil.length) return json({ erreur: "Choisissez au moins une réponse." }, 400);
-      if (await limite("baguette", h, 60, 300)) return json({ erreur: "La baguette magique a beaucoup servi aujourd'hui. Réessayez demain, ou décrivez votre projet vous-même." }, 429);
+      const a = await autorise(user.id, "baguette", h);
+      if (!a.ok) return json({ erreur: a.erreur, payer: a.payer }, 402);
       const finir = b.finir === true || fil.length >= 8;
       const { texte } = await claude(await consigne("baguette"), `La discussion jusqu'ici :\n${fil.map((x: { q: string; r: string }) => `Question : ${x.q}\nRéponse : ${x.r}`).join("\n\n")}\n\n${finir ? "La personne veut terminer maintenant : donne la fin, avec ce que tu sais." : `C'était la question ${fil.length}. Continue.`}`, 4000, 40000, null);
       const j = objetJson(texte);
@@ -79,7 +82,7 @@ Deno.serve(async (req) => {
 
     if (b.action === "questions") {
       const idee = String(b.idee || "").trim().slice(0, 4000);
-      if (idee.length < 10 || await limite("questions", h, 15, 60)) return json({ questions: [], limite: "" });
+      if (idee.length < 10 || !(await autorise(user.id, "questions", h)).ok) return json({ questions: [], limite: "" });
       const { texte } = await claude(await consigne("questions"), `Type choisi : ${b.kind === "appli" ? "appli" : "site"}\n\nDemande du client :\n${idee}`, 3000, 25000, null);
       const j = objetJson(texte);
       const questions = (Array.isArray(j.questions) ? j.questions : []).slice(0, 3)

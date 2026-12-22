@@ -1,9 +1,8 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { appelClaude, clePresente } from "./ia.ts";
 
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 const MODEL = "claude-sonnet-5-6";
-const PAR_JOUR_TOTAL = 25;   // protège le crédit pendant les tests
-const PAR_JOUR_PERSONNE = 8;
 
 // Le serveur coupe une fonction après 150 s : on travaille donc par étapes.
 // Chaque étape s'arrête d'elle-même avant, enregistre ce qui est fait, et la suivante reprend.
@@ -36,14 +35,21 @@ async function ipHash(req: Request) {
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-async function quota(h: string) {
-  const depuis = new Date(Date.now() - 86400000).toISOString();
-  const { count: tot } = await db.from("gen_log").select("id", { count: "exact", head: true }).gte("created_at", depuis);
-  if ((tot ?? 0) >= PAR_JOUR_TOTAL) return "Imagine a atteint sa limite de créations pour aujourd'hui. Réessayez demain.";
-  const { count: moi } = await db.from("gen_log").select("id", { count: "exact", head: true }).eq("ip_hash", h).gte("created_at", depuis);
-  if ((moi ?? 0) >= PAR_JOUR_PERSONNE) return "Vous avez atteint votre limite de créations pour aujourd'hui. Réessayez demain.";
-  return null;
+// La personne connectée (jeton envoyé par l'appli)
+async function client(req: Request) {
+  const t = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
+  if (!t) return null;
+  const { data } = await db.auth.getUser(t);
+  return data.user ?? null;
 }
+const CONNEXION = { erreur: "Connectez-vous pour continuer.", connexion: true };
+// Vérifie et consomme un droit (création, changement…) ; rend rembourse() possible si l'IA échoue
+async function autorise(user: string, action: string, projet: string | null, ip: string) {
+  const { data, error } = await db.rpc("autorise", { p_user: user, p_action: action, p_project: projet, p_ip: ip });
+  if (error) throw error;
+  return data as { ok?: boolean; journal?: number; erreur?: string; payer?: boolean };
+}
+const rembourse = (j?: number) => j ? db.from("journal").delete().eq("id", j) : null;
 
 const complet = (s: string) => /<html[\s>]/i.test(s) && /<\/html>/i.test(s);
 
@@ -89,7 +95,7 @@ function titreDe(html: string) {
   return m ? m[1].trim() : null;
 }
 
-type Projet = { id: string; edit_token: string; kind: string; prompt: string; html: string | null; partiel: string | null; versions: number; travail: { type: string; mode?: string; demande?: string; etape: number; debut: number } | null };
+type Projet = { id: string; edit_token: string; kind: string; prompt: string; html: string | null; partiel: string | null; versions: number; travail: { type: string; mode?: string; demande?: string; etape: number; debut: number; j?: number } | null };
 
 function demandeDe(p: Projet) {
   if (p.travail?.mode === "retouche") return `Fichier HTML actuel :\n\n${p.html}\n\nChangement demandé par la personne :\n${p.travail.demande}`;
@@ -120,16 +126,12 @@ function etape(p: Projet) {
         const system = await consigne(court ? "retouche" : "creer");
         const messages: unknown[] = [{ role: "user", content: demandeDe(p) }];
         if (debut.trim()) messages.push({ role: "assistant", content: debut.trimEnd() }, { role: "user", content: CONTINUE });
-        const r = await fetch("https://api.anthropic.com/v1/messages", {
-          method: "POST",
-          signal: stop.signal,
-          headers: { "x-api-key": Deno.env.get("ANTHROPIC_API_KEY") ?? "", "anthropic-version": "2023-06-01", "content-type": "application/json" },
-          body: JSON.stringify({ model: MODEL, max_tokens: TOKENS_ETAPE, stream: true, system, output_config: { effort: debut ? "low" : "medium" }, messages }),
-        });
+        const r = await appelClaude({ model: MODEL, max_tokens: TOKENS_ETAPE, stream: true, system, output_config: { effort: debut ? "low" : "medium" }, messages }, stop.signal);
         if (!r.ok || !r.body) {
           const t = await r.text();
           console.error("anthropic", r.status, t.slice(0, 500));
-          await libere();
+          await db.from("projects").update({ travail: null, partiel: null, status: p.html ? "ready" : "echec" }).eq("id", p.id);
+          await rembourse(p.travail?.j);
           envoie({ erreur: r.status === 401 ? "Clé de l'IA invalide." : r.status === 400 && t.includes("credit") ? "Crédit de l'IA épuisé." : "L'IA ne répond pas, réessayez." });
         } else {
           const rd = r.body.getReader();
@@ -169,6 +171,7 @@ function etape(p: Projet) {
           const texte = court ? neuf ?? "" : colle(debut, tout);
           if (arret === "refusal" || /^\s*REFUS\b/.test(tout)) {
             await db.from("projects").update({ travail: null, partiel: null, status: p.html ? "ready" : "refuse" }).eq("id", p.id);
+            await rembourse(p.travail?.j);
             envoie({ erreur: "Imagine ne peut pas réaliser cette demande. Décrivez-la autrement." });
           } else if (complet(texte)) {
             const html = nettoie(texte);
@@ -182,6 +185,7 @@ function etape(p: Projet) {
             envoie({ suite: true });
           } else if ((p.travail?.etape ?? 1) >= ETAPES_MAX) {
             await db.from("projects").update({ travail: null, partiel: null, status: p.html ? "ready" : "echec" }).eq("id", p.id);
+            await rembourse(p.travail?.j);
             envoie({ erreur: "Ce projet est trop gros pour être créé en une fois. Décrivez une version plus simple, puis ajoutez le reste ensuite." });
           } else {
             await libere({ partiel: texte });
@@ -199,7 +203,7 @@ function etape(p: Projet) {
   });
 }
 
-const COLS = "id,edit_token,kind,prompt,html,partiel,versions,travail";
+const COLS = "id,owner,edit_token,kind,prompt,html,partiel,versions,travail";
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
@@ -208,13 +212,15 @@ Deno.serve(async (req) => {
     const action = b.action;
 
     if (action === "voir") {
-      const { data } = await db.from("projects").select("id,title,html,kind,status,updated_at,slug,publie_le").eq("id", b.id).maybeSingle();
-      if (!data) return json({ erreur: "Projet introuvable." }, 404);
+      const { data } = await db.from("projects").select("id,edit_token,owner,title,html,kind,status,updated_at,slug,publie_le").eq("id", b.id).maybeSingle();
+      const permis = data && (data.edit_token === b.token || (data.owner && data.owner === (await client(req))?.id));
+      if (!permis) return json({ erreur: "Projet introuvable." }, 404);
       if (!data.html) return json({ erreur: "Ce projet n'est pas terminé." }, 409);
-      return json(data);
+      const { edit_token: _t, owner: _o, ...vu } = data;
+      return json(vu);
     }
 
-    if (action === "etat") return json({ ok: true, cle: !!Deno.env.get("ANTHROPIC_API_KEY"), modele: MODEL });
+    if (action === "etat") return json({ ok: true, cle: clePresente(), modele: MODEL });
 
     if (action === "continuer") {
       const { data: p } = await db.from("projects").select(COLS).eq("id", b.id).maybeSingle();
@@ -223,6 +229,7 @@ Deno.serve(async (req) => {
       if (p.travail.debut && Date.now() - p.travail.debut < VERROU) return json({ attente: true });
       if (p.travail.etape >= ETAPES_MAX) {
         await db.from("projects").update({ travail: null, partiel: null, status: p.html ? "ready" : "echec" }).eq("id", p.id);
+        await rembourse(p.travail.j);
         return json({ erreur: "La création n'a pas abouti, réessayez." }, 409);
       }
       // Prend la main, une seule étape à la fois
@@ -233,18 +240,19 @@ Deno.serve(async (req) => {
     }
 
     const h = await ipHash(req);
+    const user = await client(req);
 
     if (action === "creer") {
       const idee = String(b.idee || "").trim();
       const kind = b.kind === "appli" ? "appli" : "site";
       if (idee.length < 10) return json({ erreur: "Décrivez votre projet en une ou deux phrases." }, 400);
       if (idee.length > 4000) return json({ erreur: "Description trop longue (4000 caractères max)." }, 400);
-      const q = await quota(h);
-      if (q) return json({ erreur: q }, 429);
-      await db.from("gen_log").insert({ ip_hash: h, action });
-      const travail = { type: "creer", etape: 1, debut: Date.now() };
-      const { data: p, error } = await db.from("projects").insert({ edit_token: crypto.randomUUID(), kind, prompt: idee, travail }).select(COLS).single();
-      if (error) throw error;
+      if (!user) return json(CONNEXION, 401);
+      const a = await autorise(user.id, "creer", null, h);
+      if (!a.ok) return json({ erreur: a.erreur, payer: a.payer }, 402);
+      const travail = { type: "creer", etape: 1, debut: Date.now(), j: a.journal };
+      const { data: p, error } = await db.from("projects").insert({ edit_token: crypto.randomUUID(), kind, prompt: idee, travail, owner: user.id }).select(COLS).single();
+      if (error) { await rembourse(a.journal); throw error; }
       return new Response(etape(p as Projet), { headers: fluxHeaders });
     }
 
@@ -255,10 +263,11 @@ Deno.serve(async (req) => {
       const { data: p } = await db.from("projects").select(COLS).eq("id", b.id).maybeSingle();
       if (!p || p.edit_token !== b.token || !p.html) return json({ erreur: "Projet introuvable." }, 404);
       if (p.travail?.debut && Date.now() - p.travail.debut < VERROU) return json({ erreur: "Un changement est déjà en cours sur ce projet. Patientez un instant." }, 409);
-      const q = await quota(h);
-      if (q) return json({ erreur: q }, 429);
-      await db.from("gen_log").insert({ ip_hash: h, action });
-      const travail = { type: "modifier", mode: "retouche", demande, etape: 1, debut: Date.now() };
+      if (!user) return json(CONNEXION, 401);
+      if (!p.owner) await db.from("projects").update({ owner: user.id }).eq("id", p.id).is("owner", null);
+      const a = await autorise(user.id, "modifier", p.id, h);
+      if (!a.ok) return json({ erreur: a.erreur, payer: a.payer }, 402);
+      const travail = { type: "modifier", mode: "retouche", demande, etape: 1, debut: Date.now(), j: a.journal };
       const { error } = await db.from("projects").update({ travail, partiel: null }).eq("id", p.id);
       if (error) throw error;
       return new Response(etape({ ...p, travail, partiel: null } as Projet), { headers: fluxHeaders });

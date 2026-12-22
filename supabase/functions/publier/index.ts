@@ -2,7 +2,6 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 
 // Mise en ligne des projets, comptes clients et signalements.
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
-const COMPTE_REQUIS = false; // à passer à true avant l'ouverture au public
 const cors = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info",
@@ -30,9 +29,10 @@ Deno.serve(async (req) => {
 
     // Un visiteur ouvre un site
     if (b.action === "site") {
-      const { data } = await db.from("projects").select("publie_html,publie_titre,suspendu").eq("slug", String(b.slug || "")).maybeSingle();
+      const { data } = await db.from("projects").select("publie_html,publie_titre,suspendu,actif_jusqua").eq("slug", String(b.slug || "")).maybeSingle();
       if (!data?.publie_html) return json({ erreur: "Ce site n'existe pas ou n'est plus en ligne." }, 404);
       if (data.suspendu) return json({ erreur: "Ce site a été suspendu." }, 403);
+      if (!(Date.parse(data.actif_jusqua) > Date.now())) return json({ erreur: "Ce site est en pause." }, 403);
       return json({ html: data.publie_html, titre: data.publie_titre });
     }
 
@@ -50,8 +50,8 @@ Deno.serve(async (req) => {
 
     // Un visiteur envoie un message, une réservation ou une commande au propriétaire du site
     if (b.action === "message") {
-      const { data: p } = await db.from("projects").select("id,suspendu,publie_html").eq("slug", String(b.slug || "")).maybeSingle();
-      if (!p?.publie_html || p.suspendu) return json({ erreur: "Ce site n'est plus en ligne." }, 404);
+      const { data: p } = await db.from("projects").select("id,suspendu,publie_html,actif_jusqua").eq("slug", String(b.slug || "")).maybeSingle();
+      if (!p?.publie_html || p.suspendu || !(Date.parse(p.actif_jusqua) > Date.now())) return json({ erreur: "Ce site n'est plus en ligne." }, 404);
       const champs: Record<string, string> = {};
       for (const [k, v] of Object.entries(b.champs && typeof b.champs === "object" ? b.champs : {}).slice(0, 30)) {
         const cle = String(k).trim().slice(0, 80);
@@ -102,6 +102,14 @@ Deno.serve(async (req) => {
       return json({ non_lus: count ?? 0, messages: (data ?? []).map((m) => ({ ...m, site: titres.get(m.project_id) })) });
     }
 
+    // Ce que la personne peut encore faire (affiché dans l'appli)
+    if (b.action === "droits") {
+      if (!user) { const { data } = await db.from("reglages").select("valeur").eq("cle", "tarif").single(); return json({ connecte: false, tarif: data?.valeur }); }
+      const { data, error } = await db.rpc("droits", { p_user: user.id, p_project: UUID.test(b.id ?? "") ? b.id : null });
+      if (error) throw error;
+      return json({ connecte: true, ...data });
+    }
+
     if (b.action === "mes_projets") {
       if (!user) return json({ erreur: "Reconnectez-vous.", deconnecte: true }, 401);
       // Rattache au compte les projets créés sur ce téléphone avant la connexion
@@ -115,20 +123,32 @@ Deno.serve(async (req) => {
 
     if (b.action === "publier" || b.action === "retirer") {
       if (!UUID.test(b.id)) return json({ erreur: "Projet introuvable." }, 404);
-      const { data: p } = await db.from("projects").select("id,edit_token,html,title,status,slug,suspendu,owner,travail").eq("id", b.id).maybeSingle();
+      const { data: p } = await db.from("projects").select("id,edit_token,html,title,status,slug,suspendu,owner,travail,actif_jusqua").eq("id", b.id).maybeSingle();
       if (!p || p.edit_token !== b.token) return json({ erreur: "Projet introuvable." }, 404);
       if (b.action === "retirer") {
         await db.from("projects").update({ publie_html: null, publie_le: null }).eq("id", p.id);
         return json({ ok: true });
       }
-      if (COMPTE_REQUIS && !user) return json({ erreur: "Connectez-vous dans « Compte » pour mettre votre projet en ligne." }, 401);
+      if (!user) return json({ erreur: "Connectez-vous pour mettre votre projet en ligne.", connexion: true }, 401);
+      if (p.owner && p.owner !== user.id) return json({ erreur: "Projet introuvable." }, 404);
       if (p.suspendu) return json({ erreur: "Ce site a été suspendu suite à un signalement." }, 403);
       if (!p.html || !/<\/html>/i.test(p.html)) return json({ erreur: "Ce projet n'est pas terminé." }, 409);
       if (p.travail) return json({ erreur: "Un changement est en cours. Attendez qu'il soit fini." }, 409);
       const slug = String(b.slug || p.slug || "").toLowerCase();
       if (!/^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/.test(slug)) return json({ erreur: "L'adresse doit faire 3 à 40 caractères : lettres sans accent, chiffres et tirets." }, 400);
+      // Mise en ligne réservée aux projets payés (l'administrateur publie gratuitement)
+      let actif = p.actif_jusqua;
+      if (!(Date.parse(actif) > Date.now())) {
+        const { data: d } = await db.rpc("droits", { p_user: user.id, p_project: null });
+        if (!d?.admin) {
+          const { error } = await db.from("projects").update({ slug, owner: user.id }).eq("id", p.id);
+          if (error?.code === "23505") return json({ erreur: "Cette adresse est déjà prise. Choisissez-en une autre." }, 409);
+          return json({ erreur: "Votre adresse est réservée. Il reste à régler la mise en ligne.", payer: true }, 402);
+        }
+        actif = "2999-01-01T00:00:00Z";
+      }
       const le = new Date().toISOString();
-      const { error } = await db.from("projects").update({ slug, publie_html: p.html, publie_titre: p.title, publie_le: le, ...(user && !p.owner ? { owner: user.id } : {}) }).eq("id", p.id);
+      const { error } = await db.from("projects").update({ slug, publie_html: p.html, publie_titre: p.title, publie_le: le, actif_jusqua: actif, owner: user.id }).eq("id", p.id);
       if (error?.code === "23505") return json({ erreur: "Cette adresse est déjà prise. Choisissez-en une autre." }, 409);
       if (error) throw error;
       return json({ ok: true, slug, publie_le: le });

@@ -99,6 +99,9 @@ nav.bar button[aria-current=page]{font-weight:700;color:var(--accentText)}
 .magie{margin:20px 20px 0;display:flex;align-items:center;gap:14px;text-align:left;background:var(--surface);border:1.5px solid var(--accent);border-radius:20px;padding:14px 16px;color:var(--accentText);min-height:64px}.magie b{display:block;font-size:16px;color:var(--text)}.magie small{font-size:13px;color:var(--muted)}.magie svg{flex:none}
 .fil{padding:14px 20px 0;display:flex;flex-direction:column;gap:8px}.bul{max-width:86%;padding:11px 14px;border-radius:18px;font-size:15px;line-height:1.4;overflow-wrap:anywhere}.bul.ia{background:var(--surface);border:1px solid var(--border);align-self:flex-start;border-bottom-left-radius:6px}.bul.moi{background:var(--accent);color:var(--onAccent);align-self:flex-end;border-bottom-right-radius:6px}.bul.forte{font-weight:700;font-size:17px}.bul.pense{color:var(--muted)}
 .chips.grand .chip,.quest .chip{height:auto;min-height:44px;padding:8px 16px;border-radius:22px;font-size:15px;text-align:left}.chip[aria-pressed=true]{background:color-mix(in srgb,var(--accent) 12%,transparent)}
+.offre{position:relative;z-index:1;display:inline-block;margin:12px 0 0;padding:6px 12px;border-radius:14px;font-size:13px;font-weight:700;color:#3a1c00;background:linear-gradient(180deg,color-mix(in srgb,var(--or) 60%,#fff),var(--or));box-shadow:0 3px 0 var(--or2),0 6px 10px var(--ombre)}.offre:empty{display:none}
+.prix{padding:18px 0 10px}.prix p.t{margin:0 20px;font-size:13px;font-weight:600;color:var(--muted)}.deux{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:0 20px}.deux .card{margin:12px 0 0;gap:6px;font-size:13px;line-height:1.45}.deux b{font-family:var(--head);font-size:24px}.card.fort{border-color:var(--accent);border-width:2px}
+.avant{margin:0;padding-left:20px;font-size:14px;line-height:1.6;color:var(--text)}.tarif,.foot .tarif{margin:0;font-size:14px;line-height:1.5;text-align:left;color:var(--text)}.tarif b{font-family:var(--head);font-size:24px}
 .quest{border:1px solid var(--border)}.quest b{font-size:16px;line-height:1.35}.chip[aria-pressed=false]{opacity:1}
 .msg summary{min-height:40px;display:flex;align-items:center;gap:6px;cursor:pointer;font-size:14px}.pub{border-top:1px solid var(--border);padding:10px 0;display:flex;flex-direction:column;gap:8px}.pub p,.foot .pub p{margin:0;font-size:14px;text-align:left;color:var(--text);overflow-wrap:anywhere}
 .toast{position:fixed;left:16px;right:16px;bottom:calc(92px + env(safe-area-inset-bottom));z-index:30;margin:0 auto;max-width:420px;padding:12px 16px;border-radius:14px;background:var(--text);color:var(--bg);text-align:center;font-size:14px}
@@ -258,7 +261,7 @@ async function publier(body) {
   const r = await fetch(API2, { method: "POST", headers: { "content-type": "application/json", ...(j ? { authorization: "Bearer " + j } : {}) }, body: JSON.stringify(body) });
   const d = await r.json();
   if (d.deconnecte) store.set("imagine_session", null);
-  if (d.erreur) throw new Error(d.erreur);
+  if (d.erreur) throw souci(d);
   return d;
 }
 async function synchro() {
@@ -269,12 +272,24 @@ async function synchro() {
   return d;
 }
 
+const entete = async () => { const j = await jeton(); return { "content-type": "application/json", ...(j ? { authorization: "Bearer " + j } : {}) }; };
+// Erreur venue du serveur, avec ce qu'il faut faire : se connecter ou payer
+function souci(d) { if (d.connexion) store.set("imagine_session", null); const e = new Error(d.erreur); e.final = true; e.connexion = d.connexion; e.payer = d.payer; return e; }
+const connecte = () => !!store.get("imagine_session", null);
+const euros = (c) => (c / 100).toLocaleString("fr-FR", { minimumFractionDigits: c % 100 ? 2 : 0 }) + " €";
+const TARIF = { mise_en_ligne: 2900, mois: 500, jours_inclus: 30 };
+async function caisse(b) {
+  const d = await (await fetch(BASE + "paiement", { method: "POST", headers: await entete(), body: JSON.stringify(b) })).json();
+  if (d.erreur) throw souci(d);
+  return d;
+}
+
 /* ---------- Appel au moteur ---------- */
 // Une création se fait en une ou plusieurs étapes : si l'IA s'arrête avant la fin ou si la
 // connexion coupe, on redemande la suite jusqu'à ce que le projet soit complet.
 const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
 async function etape(body, onText, onDebut) {
-  const r = await fetch(API, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const r = await fetch(API, { method: "POST", headers: await entete(), body: JSON.stringify(body) });
   if (!(r.headers.get("content-type") || "").includes("ndjson")) return r.json();
   const rd = r.body.getReader(), dec = new TextDecoder();
   let buf = "", dernier = {};
@@ -301,7 +316,7 @@ async function lancer(body, onText, onDebut) {
     let m;
     try { m = await etape(body, onText, (d) => { ref = d; onDebut(d); }); coupures = 0; }
     catch { if (!ref || ++coupures > 8) throw new Error("La connexion a été coupée. Vérifiez votre réseau et réessayez."); m = {}; await pause(3000); }
-    if (m.erreur) { const e = new Error(m.erreur); e.final = true; throw e; }
+    if (m.erreur) throw souci(m);
     if (m.fin) return m.fin;
     if (!ref) throw new Error("La connexion a été coupée. Réessayez.");
     if (m.attente) await pause(5000);
@@ -310,7 +325,7 @@ async function lancer(body, onText, onDebut) {
   throw new Error("La création prend trop de temps. Réessayez plus tard.");
 }
 async function voir(id) {
-  const r = await fetch(API, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "voir", id }) });
+  const r = await fetch(API, { method: "POST", headers: await entete(), body: JSON.stringify({ action: "voir", id, token: mine().find((x) => x.id === id)?.token }) });
   const j = await r.json();
   if (j.erreur) throw new Error(j.erreur);
   return j;
@@ -334,6 +349,7 @@ function ecranCreer(msg) {
       <g><circle cx="46" cy="28" r="13" fill="url(#v2)"/><ellipse cx="134" cy="88" rx="15" ry="13" fill="none" stroke="url(#v3)" stroke-width="8"/></g></svg>
     <h1>Dites-le.<br><span>Imagine</span> le crée.</h1>
     <p class="lead">Applis, sites, et bientôt musique et clips. Sans rien connaître à la technique.</p>
+    <p class="offre" id="offre">${connecte() ? "" : "Votre première création est offerte"}</p>
   </div>
   <button type="button" class="magie" id="magie">${IC.baguette}<span><b>Baguette magique</b><small>Pas d'idée précise ? Trouvons-la ensemble.</small></span></button>
   <div class="card">
@@ -357,21 +373,32 @@ function ecranCreer(msg) {
     <div class="stp"><span class="num">1</span>Vous écrivez ou dictez votre idée</div>
     <div class="stp"><span class="num">2</span>Vous voyez l'aperçu et demandez des changements</div>
     <div class="stp"><span class="num">3</span>Vous validez : c'est en ligne</div>
-  </div>`;
+  </div>
+  <div class="prix"><p class="t">Tarif simple</p>
+    <div class="deux"><div class="card"><b>Offert</b><span>La baguette magique, une création complète avec son aperçu, et 2 changements.</span></div>
+    <div class="card fort"><b>${euros(TARIF.mise_en_ligne)}</b><span>Votre projet en ligne, messages reçus, 30 changements par mois. Puis ${euros(TARIF.mois)} par mois, après ${TARIF.jours_inclus} jours inclus. Arrêt quand vous voulez.</span></div></div></div>`;
+  if (connecte()) publier({ action: "droits" }).then((d) => { const o = $("#offre"); if (!o) return; o.textContent = d.admin ? "Compte administrateur : créations illimitées" : d.creations > 0 ? `${d.creations} création${d.creations > 1 ? "s" : ""} disponible${d.creations > 1 ? "s" : ""}` : "Création offerte utilisée"; }).catch(() => {});
   const ta = $("#idee"), etat = $("#etat");
   ta.oninput = () => { brouillon = ta.value; store.set("imagine_brouillon", brouillon); };
   document.querySelectorAll(".chip[data-k]").forEach((c) => c.onclick = () => {
     kind = c.dataset.k;
     document.querySelectorAll(".chip[data-k]").forEach((x) => x.setAttribute("aria-pressed", x === c));
   });
-  $("#magie").onclick = () => { if (reco) reco.stop(); location.hash = "#baguette"; };
+  $("#magie").onclick = () => { if (reco) reco.stop(); if (!connecte()) return ecranConnexion("baguette"); location.hash = "#baguette"; };
   $("#mic").onclick = () => dicter($("#mic"), ta, (t) => { etat.textContent = t; etat.classList.toggle("hidden", !t); });
   $("#go").onclick = () => {
     if (reco) reco.stop();
     const idee = ta.value.trim();
     if (idee.length < 10) { $("#errbox").textContent = "Décrivez votre projet en une ou deux phrases."; $("#errbox").classList.remove("hidden"); ta.focus(); return; }
+    if (!connecte()) return ecranConnexion("creer");
     ecranQuestions(idee);
   };
+}
+
+/* ---------- Compte demandé juste avant d'utiliser l'IA ---------- */
+function ecranConnexion(suite) {
+  store.set("imagine_suite", { suite, date: Date.now() });
+  tour++; ecranCompte("", true); scrollTo(0, 0);
 }
 
 /* ---------- Baguette magique : une discussion pour trouver son projet ---------- */
@@ -379,6 +406,7 @@ const DEPART = { mot: "Je vais vous poser quelques questions. Touchez une ou plu
 let magie = store.get("imagine_baguette", null) || { fil: [], q: DEPART };
 const gardeMagie = () => store.set("imagine_baguette", magie);
 function ecranBaguette(erreur) {
+  if (!connecte()) return ecranConnexion("baguette");
   setNav("creer");
   const v = tour, q = magie.q, f = magie.fin;
   const fil = magie.fil.map((x) => `<div class="bul ia">${esc(x.question)}</div><div class="bul moi">${esc(x.reponse)}</div>`).join("");
@@ -415,7 +443,8 @@ function ecranBaguette(erreur) {
     $(".pense").scrollIntoView({ block: "center", behavior: "smooth" });
     let d; try { d = await appelIA({ action: "baguette", fil, finir }, 45000); } catch { d = { erreur: "Connexion coupée. Réessayez." }; }
     if (v !== tour) return;
-    if (d.erreur) { magie = avant; ecranBaguette(d.erreur); return; }
+    if (d.connexion) { magie = avant; gardeMagie(); return ecranConnexion("baguette"); }
+    if (d.erreur) { magie = avant; if (d.payer) ecranOffre(d.erreur); else ecranBaguette(d.erreur); return; }
     magie = d.fini ? { fil, q: null, fin: d } : { fil, q: d };
     gardeMagie(); ecranBaguette();
     (magie.fin ? $("#proj") : $("#quest")).scrollIntoView({ block: "center", behavior: "smooth" });
@@ -426,7 +455,7 @@ function ecranBaguette(erreur) {
 }
 
 /* L'IA relit l'idée et pose quelques questions seulement si c'est utile */
-const appelIA = async (b, delai) => { const r = await fetch(BASE + "assistant", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b), signal: AbortSignal.timeout ? AbortSignal.timeout(delai) : undefined }); return r.json(); };
+const appelIA = async (b, delai) => { const r = await fetch(BASE + "assistant", { method: "POST", headers: await entete(), body: JSON.stringify(b), signal: AbortSignal.timeout ? AbortSignal.timeout(delai) : undefined }); return r.json(); };
 async function ecranQuestions(idee) {
   setNav("creer");
   const v = ++tour;
@@ -437,6 +466,7 @@ async function ecranQuestions(idee) {
   let d = {};
   try { d = await appelIA({ action: "questions", idee, kind }, 28000); } catch {}
   if (parti || v !== tour) return;
+  if (d.connexion) return ecranConnexion("creer");
   const qs = Array.isArray(d.questions) ? d.questions : [];
   if (!qs.length && !d.limite) return partir(idee);
   $("#view").innerHTML = `
@@ -507,7 +537,7 @@ function ecranConstruction(idee, modif, reprise) {
       if (moi !== tour) return;
       if (location.hash === "#p/" + fin.id) ecranApercu(fin.id); else location.hash = "#p/" + fin.id;
     })
-    .catch((e) => { if (e.final) store.set("imagine_encours", null); if (moi !== tour) return; modif ? ecranApercu(modif.id, e.message) : ecranCreer(e.message); });
+    .catch((e) => { if (e.final) store.set("imagine_encours", null); if (moi !== tour) return; modif && e.connexion ? ecranConnexion("p/" + modif.id) : modif ? ecranApercu(modif.id, e.message) : e.connexion ? ecranConnexion("creer") : e.payer ? ecranOffre(e.message) : ecranCreer(e.message); });
 }
 
 async function ecranApercu(id, msg) {
@@ -594,24 +624,43 @@ async function ecranMessages() {
   if (d.non_lus) publier({ action: "lus", jusqua: d.messages[0].id, projets: mesRefs() }).then(() => bulle(0)).catch(() => {});
 }
 
+/* ---------- Offre payante ---------- */
+function ecranOffre(msg) {
+  const l = mine(); tour++;
+  $("#view").innerHTML = `<div class="top"><p class="kicker">Continuer avec Imagine</p><h1 style="font-size:28px">${l.length ? "Mettez votre projet en ligne" : "Passez à la suite"}</h1></div>
+  <div class="card"><p style="margin:0;font-size:15px;line-height:1.45">${esc(msg)}</p>${detailPrix()}</div>
+  ${l.length ? `<p class="note">Choisissez le projet à mettre en ligne :</p><div class="list">${l.map((p) => `<button class="item" type="button" data-id="${esc(p.id)}"><b>${esc(p.title)}</b>${IC.arrow}</button>`).join("")}</div>` : ""}`;
+  document.querySelectorAll(".item").forEach((b) => b.onclick = () => (location.hash = "#p/" + b.dataset.id)); scrollTo(0, 0);
+}
+const detailPrix = () => `<ul class="avant"><li>Votre site en ligne, avec un lien à partager</li><li>Messages, réservations et commandes reçus</li><li>30 changements par mois et 3 nouvelles créations</li></ul><p class="tarif"><b>${euros(TARIF.mise_en_ligne)}</b> aujourd'hui, ${TARIF.jours_inclus} jours inclus<br>puis ${euros(TARIF.mois)} par mois, sans engagement</p>`;
+
 /* ---------- Mise en ligne ---------- */
 const enAdresse = (t) => String(t || "").split(/ [–|·:-] /)[0].normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 40).replace(/^-+|-+$/g, "");
 function blocEnLigne(p, moi, info) {
   const z = $("#ligne"); if (!z) return;
   const dit = (t) => { const e = $("#lmsg"); e.textContent = t; e.classList.toggle("hidden", !t); };
-  const agir = async (b, attente, corps, fini) => {
+  const agir = async (b, attente, corps, fini, surPayer) => {
     b.disabled = true; const avant = b.textContent; b.textContent = attente; dit("");
     try { fini(await publier({ id: p.id, token: moi.token, ...corps })); }
-    catch (e) { b.disabled = false; b.textContent = avant; dit(e instanceof TypeError ? "Connexion impossible, réessayez." : e.message); }
+    catch (e) { if (e.connexion) return ecranConnexion("p/" + p.id); b.disabled = false; b.textContent = avant; if (e.payer && surPayer) return surPayer(b); dit(e instanceof TypeError ? "Connexion impossible, réessayez." : e.message); }
   };
   if (!p.publie_le) {
     z.innerHTML = `
     <label class="lab" for="adr">Adresse de votre site</label>
     <div class="adr"><span>…/s/?</span><input id="adr" maxlength="40" autocapitalize="none" autocorrect="off" spellcheck="false" value="${esc(p.slug || enAdresse(p.title))}"></div>
     <p class="err hidden" id="lmsg" role="alert"></p>
-    <button class="go" id="valider" type="button">Valider et mettre en ligne</button>
-    <p>Gratuit pendant les essais. Votre propre nom de domaine arrive bientôt.</p>`;
-    $("#valider").onclick = () => agir($("#valider"), "Mise en ligne…", { action: "publier", slug: enAdresse($("#adr").value) }, (d) => blocEnLigne({ ...p, slug: d.slug, publie_le: d.publie_le }, moi, "Votre site est en ligne !"));
+    <div id="aPayer"></div>
+    <button class="go" id="valider" type="button">Mettre en ligne</button>
+    <p id="reste2"></p>`;
+    let regle = false;
+    const pasPaye = (d) => { regle = false; if (!$("#aPayer")) return; $("#aPayer").innerHTML = `<div class="card fort" style="margin:4px 0">${detailPrix()}</div>`; $("#valider").textContent = "Mettre en ligne · " + euros(d.abonnement ? TARIF.mois : TARIF.mise_en_ligne); $("#reste2").textContent = d.changements == null ? "" : d.changements > 0 ? `Encore ${d.changements} changement${d.changements > 1 ? "s" : ""} offert${d.changements > 1 ? "s" : ""} avant la mise en ligne.` : "Vos changements offerts sont utilisés."; };
+    if (connecte()) publier({ action: "droits", id: p.id }).then((d) => { if (d.admin || d.paye) { regle = true; if ($("#reste2")) $("#reste2").textContent = d.admin ? "Compte administrateur : mise en ligne gratuite." : "Déjà réglé."; } else pasPaye(d); }).catch(() => {}); else pasPaye({});
+    const payer = async (b) => {
+      b.disabled = true; b.textContent = "Ouverture du paiement…";
+      try { const d = await caisse({ action: "payer", id: p.id }); if (d.url) { location.href = d.url; return; } ecranApercu(p.id); }
+      catch (e) { if (e.connexion) return ecranConnexion("p/" + p.id); b.disabled = false; b.textContent = "Mettre en ligne"; dit(e.final ? e.message : "Connexion impossible, réessayez."); }
+    };
+    $("#valider").onclick = () => agir($("#valider"), "Mise en ligne…", { action: "publier", slug: enAdresse($("#adr").value) }, (d) => blocEnLigne({ ...p, slug: d.slug, publie_le: d.publie_le }, moi, "Votre site est en ligne !"), payer);
     return;
   }
   const url = lienSite(p.slug), retard = Date.parse(p.updated_at) > Date.parse(p.publie_le);
@@ -622,7 +671,14 @@ function blocEnLigne(p, moi, info) {
     ${retard ? '<button class="go" id="maj" type="button">Mettre à jour le site en ligne</button>' : ""}
     <button class="${retard ? "pill mid" : "go"}" id="partage" type="button">Partager le lien</button>
     <div id="modere"></div>
+    <button class="link hidden" id="gerer" type="button">Gérer ou arrêter mon abonnement</button>
     <button class="link" id="retirer" type="button">Retirer le site d'internet</button>`;
+  publier({ action: "droits", id: p.id }).then((d) => {
+    if (!$("#gerer")) return;
+    if (d.abonnement) $("#gerer").classList.remove("hidden");
+    if (!d.admin && d.paye === false) { $(".foot .ok").textContent = "Votre site est en pause : l'abonnement est arrêté."; const b = document.createElement("button"); b.className = "go"; b.type = "button"; b.textContent = "Remettre en ligne · " + euros(TARIF.mois) + " par mois"; b.onclick = async () => { b.disabled = true; try { const x = await caisse({ action: "payer", id: p.id }); if (x.url) location.href = x.url; else ecranApercu(p.id); } catch (e) { b.disabled = false; dit(e.message); } }; $("#partage").before(b); }
+  }).catch(() => {});
+  $("#gerer").onclick = async () => { $("#gerer").disabled = true; try { location.href = (await caisse({ action: "gerer", id: p.id })).url; } catch (e) { $("#gerer").disabled = false; dit(e.message); } };
   if (/Imagine\.donnees/.test(p.html)) surveiller(p, moi);
   $("#partage").onclick = async () => {
     try { if (navigator.share) await navigator.share({ title: p.title || "Mon site", url }); else { await navigator.clipboard.writeText(url); $("#partage").textContent = "Lien copié ✓"; } } catch {}
@@ -662,15 +718,15 @@ function ecranProjets() {
   document.querySelectorAll(".item").forEach((b) => b.onclick = () => (location.hash = "#p/" + b.dataset.id));
 }
 
-function ecranCompte(msg) {
+function ecranCompte(msg, avant) {
   setNav("compte");
   const co = store.get("imagine_session", null);
   $("#view").innerHTML = `
-  <div class="top"><h1 style="font-size:30px">Compte</h1></div>` + (co ? `
+  <div class="top"><h1 style="font-size:30px">${avant ? "Presque prêt" : "Compte"}</h1></div>` + (co ? `
   <div class="card"><p class="lab">Connecté</p><b id="mail">${esc(store.get("imagine_email", "") || "…")}</b>
   <p class="lab" id="cmsg" role="status">Synchronisation de vos projets…</p>
   <button class="pill mid" id="sortir" type="button">Se déconnecter</button></div>` : `
-  <div class="card"><p class="lab" style="font-size:14px;margin:0">Retrouvez vos projets sur tous vos appareils. Pas de mot de passe : vous recevez un lien par e-mail.</p>
+  <div class="card"><p class="lab" style="font-size:14px;margin:0">${avant ? "Votre première création est offerte. Il faut juste un compte, pour garder votre projet. Votre texte est conservé." : "Retrouvez vos projets sur tous vos appareils."} Pas de mot de passe : vous recevez un lien par e-mail.</p>
   <label class="lab" for="em">Votre e-mail</label><input class="champ" id="em" type="email" autocomplete="email" inputmode="email" placeholder="vous@exemple.fr">
   <p class="lab ${msg ? "" : "hidden"}" id="cmsg" role="status" style="font-size:14px">${esc(msg || "")}</p>
   <button class="go" id="envoi" type="button">Recevoir mon lien</button></div>`);
@@ -716,12 +772,26 @@ const retour = new URLSearchParams(location.hash.slice(1));
 let avis = "";
 if (retour.get("access_token")) {
   garde({ access_token: retour.get("access_token"), refresh_token: retour.get("refresh_token"), expires_in: +retour.get("expires_in") || 3600 });
-  history.replaceState(null, "", location.pathname + "#compte");
+  const su = store.get("imagine_suite", null); store.set("imagine_suite", null);
+  const ou = su && Date.now() - su.date < 3600000 ? (su.suite === "baguette" ? "#baguette" : su.suite === "creer" ? "#" : "#" + su.suite) : "#compte";
+  history.replaceState(null, "", location.pathname + ou);
+  synchro().then(() => { if (ou !== "#compte" && ou !== "#baguette") route(); compter(); }).catch(() => {});
 } else if (retour.get("error")) {
   avis = "Ce lien a expiré ou a déjà servi. Demandez-en un nouveau."; history.replaceState(null, "", location.pathname + "#compte");
 }
+const par = new URLSearchParams(location.search), session = par.get("paiement"), projet = par.get("projet");
+if (session || projet) history.replaceState(null, "", location.pathname + (projet && /^[0-9a-f-]{36}$/i.test(projet) ? "#p/" + projet : "#projets"));
+async function retourPaiement() {
+  tour++; const v = tour;
+  $("#view").innerHTML = '<div class="top"><p class="kicker">Paiement</p><h1 style="font-size:28px">Je vérifie votre paiement…</h1></div><p class="note" role="status">Quelques secondes.</p>';
+  for (let i = 0; i < 6; i++) {
+    try { const d = await caisse({ action: "verifier", session }); if (d.paye) { await synchro().catch(() => {}); toast("Merci ! Votre site est en ligne."); location.hash = "#p/" + d.projet; return; } } catch (e) { if (e.final && !/réessayez/.test(e.message)) break; }
+    await pause(2500); if (v !== tour) return;
+  }
+  $("#view").innerHTML = '<div class="top"><h1 style="font-size:28px">Paiement non confirmé</h1></div><p class="note">Si votre carte a été débitée, votre site sera mis en ligne dans quelques minutes. Ne payez pas une deuxième fois.</p><div class="foot"><button class="go" type="button" onclick="location.hash=\'#projets\'">Voir mes projets</button></div>';
+}
 const enCours = store.get("imagine_encours", null);
-if (enCours && Date.now() - enCours.date < 86400000) ecranConstruction(enCours.idee, enCours.modif, enCours);
+if (session) retourPaiement(); else if (enCours && Date.now() - enCours.date < 86400000) ecranConstruction(enCours.idee, enCours.modif, enCours);
 else if (avis) ecranCompte(avis);
 else route();
 </script>
