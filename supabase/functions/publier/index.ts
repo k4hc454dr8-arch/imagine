@@ -276,6 +276,40 @@ Deno.serve(async (req) => {
       return json({ email: user.email, projets: (data ?? []).map((p) => ({ id: p.id, token: p.edit_token, title: p.title, kind: p.kind, slug: p.slug, date: Date.parse(p.updated_at) })) });
     }
 
+    // Le propriétaire remplit ses prix et ses infos : on change seulement les valeurs du bloc « fiche », sans IA
+    if (b.action === "fiche") {
+      if (!UUID.test(b.id ?? "")) return json({ erreur: "Projet introuvable." }, 404);
+      if (!user) return json({ erreur: "Connectez-vous pour continuer.", connexion: true }, 401);
+      const { data: p } = await db.from("projects").select("id,owner,html,publie_html,suspendu,travail,updated_at").eq("id", b.id).maybeSingle();
+      if (!p?.html || p.owner !== user.id) return json({ erreur: "Projet introuvable." }, 404);
+      if (p.suspendu) return json({ erreur: "Ce site a été suspendu." }, 403);
+      if (p.travail) return json({ erreur: "Un changement est en cours. Attendez qu'il soit fini." }, 409);
+      const bloc = p.html.match(/(<script[^>]*\bid=["']fiche["'][^>]*>)([\s\S]*?)(<\/script>)/i);
+      // deno-lint-ignore no-explicit-any
+      let f: any; try { f = JSON.parse(bloc![2]); } catch { return json({ erreur: "Ce site n'a pas de fiche à remplir." }, 409); }
+      const v = b.valeurs && typeof b.valeurs === "object" ? b.valeurs as Record<string, unknown> : {};
+      for (const s of f.sections ?? []) for (const c of s.champs ?? []) {
+        if (!Object.hasOwn(v, c.cle)) continue;
+        let t = String(v[c.cle] ?? "").replace(/\r/g, "").trim().slice(0, c.type === "long" ? 600 : 200);
+        if (c.type !== "long") t = t.replace(/\s+/g, " ");
+        if (c.type === "prix" && t) {
+          t = t.replace(/\s|€|euros?/gi, "").replace(".", ",");
+          if (!/^\d{1,6}(,\d{1,2})?$/.test(t)) return json({ erreur: `Le prix de « ${c.label} » n'est pas bon. Écrivez par exemple 25 ou 25,50.`, champ: c.cle }, 400);
+        }
+        if (c.type === "email" && t && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(t)) return json({ erreur: "Vérifiez l'adresse e-mail.", champ: c.cle }, 400);
+        if (c.type === "tel" && t && !/^\+?[\d .()-]{8,20}$/.test(t)) return json({ erreur: "Vérifiez le numéro de téléphone.", champ: c.cle }, 400);
+        c.valeur = t;
+      }
+      const html = p.html.replace(bloc![0], () => bloc![1] + JSON.stringify(f).replace(/</g, "\\u003c") + bloc![3]);
+      // Un site en ligne et à jour reste à jour ; s'il avait d'autres changements en attente, on ne les publie pas
+      const enLigne = !!p.publie_html && p.publie_html === p.html, h = new Date().toISOString();
+      if (html !== p.html) {
+        const { data: fait } = await db.from("projects").update({ html, updated_at: h, ...(enLigne ? { publie_html: html, publie_le: h } : {}) }).eq("id", p.id).eq("updated_at", p.updated_at).select("id").maybeSingle();
+        if (!fait) return json({ erreur: "Le site a changé entre-temps. Rechargez la page." }, 409);
+      }
+      return json({ ok: true, en_ligne: enLigne, attente: !!p.publie_html && !enLigne });
+    }
+
     if (b.action === "publier" || b.action === "retirer") {
       if (!UUID.test(b.id)) return json({ erreur: "Projet introuvable." }, 404);
       const { data: p } = await db.from("projects").select("id,edit_token,html,title,status,slug,suspendu,owner,travail,actif_jusqua").eq("id", b.id).maybeSingle();
