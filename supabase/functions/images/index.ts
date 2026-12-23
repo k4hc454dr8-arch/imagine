@@ -1,4 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { regarder } from "./regard.ts";
 import { dessiner, empreinte, installer } from "./dessin.ts";
 
 // Banque d'images : remplace les adresses banque://mots-cles écrites par l'IA par de vraies photos Pixabay,
@@ -64,18 +65,45 @@ async function creer(html: string, projet: string) {
   }));
   return { html: html.replace(DESSIN, (m) => table.get(m) ?? m), faits };
 }
-async function remplir(html: string) {
-  const liste = [...new Map([...html.matchAll(MOTIF)].map((m) => [m[0], { brut: m[0], q: decodeURIComponent(m[1].replace(/%(?![0-9a-f]{2})/gi, "")).toLowerCase().replace(/[-_+\s]+/g, " ").trim(), sens: (m[2] ?? "").toLowerCase() }])).values()];
+// Ce que la photo doit montrer d'après la page : le texte alt, sinon les mots autour de l'adresse
+function autour(html: string, i: number, n: number) {
+  const a = html.lastIndexOf("<img", i), fin = html.indexOf(">", i);
+  if (a >= 0 && html.indexOf(">", a) >= i && fin > 0) { const m = html.slice(a, fin).match(/alt=(["'])(.*?)\1/i); if (m?.[2] && !m[2].includes("${")) return m[2].slice(0, 140); }
+  return (html.slice(Math.max(0, i - 120), i) + " … " + html.slice(i + n, i + n + 120)).replace(/<[^>]*>|https?:\S+/g, " ").replace(/\s+/g, " ").trim().slice(0, 220);
+}
+async function remplir(html: string, projet: string | null = null) {
+  const liste = [...new Map([...html.matchAll(MOTIF)].reverse().map((m) => [m[0], { brut: m[0], q: lisible(m[1]), sens: (m[2] ?? "").toLowerCase(), but: autour(html, m.index!, m[0].length) }])).values()].reverse();
   const pris = new Set<number>(), poses: { brut: string; adresse: string }[] = [];
-  const trouves = await Promise.all(liste.slice(0, MAX).map(async (x) => ({ x, l: await trouver(x.q, x.sens).catch((e) => { console.error(x.q, e.message); return null; }) })));
-  const choix = trouves.map(({ x, l }) => { const p = l?.find((h) => !pris.has(h.id)) ?? l?.[0]; if (p) pris.add(p.id); return { x, l, p }; });
-  await Promise.all(choix.map(async ({ x, l, p }) => {
+  type Place = { x: typeof liste[0]; l: Photo[] | null; p?: Photo; defaut?: Photo; sinon?: string; essais: string[]; vues: Set<number> };
+  const cherche = (x: typeof liste[0], q = x.q, sens = x.sens) => trouver(q, sens).catch((e) => { console.error(q, e.message); return null; });
+  const places: Place[] = await Promise.all(liste.slice(0, MAX).map(async (x) => ({ x, l: await cherche(x), essais: [x.q], vues: new Set<number>() })));
+  // L'IA regarde les premières photos trouvées et choisit la bonne ; si aucune ne va, on cherche avec d'autres mots, une seule fois
+  const juge = async (ps: Place[]) => {
+    const lots = ps.map((k) => { const c = (k.l ?? []).filter((h) => !pris.has(h.id) && !k.vues.has(h.id)).slice(0, 6); c.forEach((h) => k.vues.add(h.id)); return c; });
+    const avis = await regarder(ps.map((k, i) => ({ cherche: k.essais.at(-1)!, but: k.x.but || k.x.q, essais: k.essais.slice(0, -1), photos: lots[i].map((h) => h.petite ?? h.url) })), async (u) => { await db.from("usage_ia").insert({ project_id: projet, ...u }); }).catch((e) => { console.error("regard", e.message); return null; });
+    ps.forEach((k, i) => {
+      const v = avis?.[i], bonne = v ? lots[i][v.choix - 1] : lots[i][0]; k.sinon = "";
+      if (v?.defaut && !k.defaut) k.defaut = lots[i][v.defaut - 1];
+      if (bonne && !pris.has(bonne.id)) { k.p = bonne; pris.add(bonne.id); }
+      else if (bonne) k.sinon = k.essais.at(-1)!; // déjà prise ailleurs : on regarde les suivantes
+      else if (v) k.sinon = v.sinon;
+    });
+  };
+  const utiles = places.filter((k) => k.l?.length); let revues = 0; if (utiles.length) await juge(utiles);
+  for (let tour = 0; tour < 2; tour++) {
+    const encore = utiles.filter((k) => !k.p && k.sinon); if (!encore.length) break; revues += encore.length;
+    await Promise.all(encore.map(async (k) => { const l = await cherche(k.x, k.sinon!, ""); k.essais.push(k.sinon!); if (l?.length) k.l = l; }));
+    await juge(encore);
+  }
+  for (const k of utiles) if (!k.p && k.defaut && !pris.has(k.defaut.id)) { k.p = k.defaut; pris.add(k.p.id); }
+  for (const k of utiles) if (!k.p) { k.p = k.l!.find((h) => !pris.has(h.id)) ?? k.l![0]; pris.add(k.p.id); }
+  await Promise.all(places.map(async ({ x, l, p }) => {
     if (l === null) return; // panne passagère : on réessaiera à la prochaine ouverture
     try { poses.push({ brut: x.brut, adresse: p ? await copier(p, x.sens === "paysage") : VIDE }); } catch (e) { console.error(x.q, (e as Error).message); }
   }));
   for (const x of liste.slice(MAX)) poses.push({ brut: x.brut, adresse: VIDE });
   const table = new Map(poses.map((p) => [p.brut, p.adresse]));
-  return { html: html.replace(MOTIF, (m) => table.get(m) ?? m), total: liste.length, posees: poses.filter((p) => p.adresse !== VIDE).length };
+  return { html: html.replace(MOTIF, (m) => table.get(m) ?? m), total: liste.length, posees: poses.filter((p) => p.adresse !== VIDE).length, revues };
 }
 
 Deno.serve(async (req) => {
@@ -89,6 +117,16 @@ Deno.serve(async (req) => {
       if (b.quoi === "dessin") { const { data: r } = await db.from("reglages").select("valeur").eq("cle", "dessins").single(); try { const im = await dessiner(r!.valeur, String(b.mots)); return new Response(im, { headers: { ...cors, "Content-Type": "image/jpeg" } }); } catch (e) { return json({ erreur: (e as Error).message }, 502); } }
       const probleme = await chercher("flower", "").then(() => null, (e) => e.message.replaceAll(CLE() || "~", "***"));
       return json({ probleme, ...(await remplir(String(b.html ?? "").slice(0, 5000))) });
+    }
+    // Photos d'ambiance pour comparer les styles avant la création
+    if (b.action === "vignettes") {
+      const { data: u } = await db.auth.getUser((req.headers.get("authorization") || "").replace(/^Bearer\s+/i, ""));
+      if (!u.user) return json({ erreur: "Connectez-vous pour continuer.", connexion: true }, 401);
+      if (!(await sousQuota("vign:" + u.user.id, 30))) return json({ photos: [] });
+      await db.from("envois").insert({ ip_hash: "photos", cible: "vign:" + u.user.id });
+      const mots = (Array.isArray(b.mots) ? b.mots : []).slice(0, 3).map((m: unknown) => String(m).toLowerCase().replace(/[^a-z ]/g, " ").trim().slice(0, 60)), pris = new Set<number>(), photos: string[] = [];
+      for (const m of mots) { const l = m ? await trouver(m, "").catch(() => []) : [], p = l.find((h) => !pris.has(h.id)); if (p) pris.add(p.id); photos.push(p ? p.petite ?? p.url : ""); }
+      return json({ photos });
     }
     // « Changer une image » : le propriétaire choisit une autre photo ou un autre dessin, sans IA de texte
     if (["chercher", "proposer", "changer"].includes(b.action)) {
@@ -148,7 +186,7 @@ Deno.serve(async (req) => {
     if (p?.owner && !permis) { const { data: u } = await db.auth.getUser((req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "")); permis = u.user?.id === p.owner; }
     if (!p || !permis) return json({ erreur: "Projet introuvable." }, 404);
     if (!p.html || !/(banque|creation):\/\//.test(p.html)) return json({ ok: true, change: false });
-    const c = await creer(p.html, p.id), r = await remplir(c.html);
+    const c = await creer(p.html, p.id), r = await remplir(c.html, p.id);
     if (r.html === p.html) return json({ ok: true, change: false });
     // Ne touche à rien si le site a changé entre-temps
     const { data: fait } = await db.from("projects").update({ html: r.html }).eq("id", p.id).eq("updated_at", p.updated_at).select("id").maybeSingle();

@@ -132,7 +132,7 @@
       });
     })();
     Object.defineProperty(window, "Imagine", { value: Object.freeze({
-      envoyer,
+      envoyer, carte: (el, adresse) => carte(el, adresse),
       compte: Object.freeze({ moi: () => demande("moi", {}, 20000), connecter: () => demande("connecter", {}, 0), sortir: () => demande("sortir", {}, 20000) }),
       donnees: Object.freeze({
         ajouter: (collection, objet, options) => demande("ajouter", { collection, objet, options }, 20000),
@@ -147,6 +147,59 @@
       const d = e.data; if (e.source !== parent || !d || d.imagine !== "recu" || !attente[d.id]) return;
       const [ok, non] = attente[d.id]; delete attente[d.id]; d.erreur ? non(new Error(d.erreur)) : ok(d.r);
     });
+    // Carte : plan de l'adresse avec repère et itinéraire, dessinés par Imagine
+    const carte = async (el, adresse) => {
+      if (!el || !el.style) return; const a = String(adresse || "").replace(/\s+/g, " ").trim(); el.style.display = "none"; el.textContent = "";
+      if (a.length < 5) return;
+      const r = await demande("carte", { adresse: a }, 45000).catch(() => null); if (!r || r.ville || !el.isConnected) return;
+      const q = encodeURIComponent(r.adresse || a), fait = (t, css, x) => Object.assign(document.createElement(t), x || {}, { style: css }), pomme = /iPhone|iPad|Macintosh/.test(navigator.userAgent);
+      const bloc = fait("div", "border:1px solid color-mix(in srgb,currentColor 20%,transparent);border-radius:16px;overflow:hidden;background:color-mix(in srgb,currentColor 4%,transparent)");
+      if (r.image) {
+        const v = fait("a", "position:relative;display:block;aspect-ratio:8/5;overflow:hidden", { href: "https://www.google.com/maps/search/?api=1&query=" + q }); v.setAttribute("aria-label", "Ouvrir le plan : " + (r.adresse || a));
+        v.append(fait("img", "position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block", { src: r.image, alt: "Plan du quartier", loading: "lazy" }));
+        v.insertAdjacentHTML("beforeend", '<svg viewBox="0 0 24 32" aria-hidden="true" style="position:absolute;left:50%;top:50%;width:34px;height:45px;transform:translate(-50%,-100%);filter:drop-shadow(0 3px 4px rgba(0,0,0,.4))"><path d="M12 0C5.4 0 0 5.3 0 11.9 0 20.5 12 32 12 32s12-11.5 12-20.1C24 5.3 18.600 0 12 0z" fill="#d62f2f" stroke="#fff" stroke-width="1.2"/><circle cx="12" cy="11.8" r="4.5" fill="#fff"/></svg><span style="position:absolute;right:6px;bottom:4px;font:10px system-ui;color:#333;background:rgba(255,255,255,.8);padding:1px 5px;border-radius:4px">© IGN</span>');
+        bloc.append(v);
+      }
+      const bas = fait("div", "padding:12px 14px;display:flex;flex-wrap:wrap;gap:8px"), texte = fait("p", "margin:0;flex:1 0 100%;font-weight:600"); texte.textContent = r.adresse || a; bas.append(texte);
+      const lien = (t, h) => { const x = fait("a", "display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border-radius:22px;border:1.5px solid currentColor;color:inherit;text-decoration:none;font-weight:600", { href: h }); x.textContent = t; bas.append(x); };
+      lien(pomme ? "Y aller avec Google Maps" : "Itinéraire", "https://www.google.com/maps/dir/?api=1&destination=" + q); if (pomme) lien("Y aller avec Plans", "https://maps.apple.com/?daddr=" + q);
+      bloc.append(bas); el.append(bloc); el.style.display = "";
+    };
+    // « Toucher pour changer » : la personne touche un élément, on dit à Imagine ce que c'est ; le site ne réagit pas pendant ce temps
+    if (!controle) {
+      let vise = false, repere = null, choisi = null;
+      const place = () => { if (!repere || !choisi) return; const r = choisi.getBoundingClientRect(); Object.assign(repere.style, { left: r.left - 4 + "px", top: r.top - 4 + "px", width: r.width + 8 + "px", height: r.height + 8 + "px", display: r.width ? "block" : "none" }); };
+      addEventListener("message", (e) => {
+        const d = e.data; if (e.source !== parent || !d) return;
+        if (d.imagine === "viser") {
+          vise = !!d.actif; choisi = null;
+          if (!repere) { repere = document.createElement("div"); repere.style.cssText = "position:fixed;z-index:2147483647;border:3px solid #2a8fd6;border-radius:10px;background:rgba(42,143,214,.12);pointer-events:none;display:none"; }
+          if (vise) document.documentElement.append(repere); else repere.remove();
+          repere.style.display = "none";
+        }
+        if (d.imagine === "remplace") { const w = document.createTreeWalker(document.body, 4); while (w.nextNode()) if (w.currentNode.data.replace(/\s+/g, " ").trim() === d.avant && !/^(SCRIPT|STYLE)$/.test(w.currentNode.parentElement.tagName)) w.currentNode.data = d.apres; setTimeout(place, 50); }
+      });
+      addEventListener("scroll", place, true);
+      for (const t of ["pointerdown", "pointerup", "mousedown", "mouseup", "touchstart", "touchend", "submit", "change", "focusin"]) addEventListener(t, (e) => { if (vise) { e.stopImmediatePropagation(); if (t === "submit" || t === "mousedown") e.preventDefault(); } }, { capture: true, passive: !/submit|mousedown/.test(t) });
+      const mots = (n) => (n.data || "").replace(/\s+/g, " ").trim();
+      addEventListener("click", (e) => {
+        if (!vise) return; e.preventDefault(); e.stopImmediatePropagation();
+        let x = e.target; if (!x || x === document.documentElement || x === document.body) return;
+        const bouton = x.closest("button,[role=button],summary,label") || (x.closest("a") && !x.closest("a").querySelector("img,h1,h2,h3") ? x.closest("a") : null);
+        let n = null;
+        if (bouton) { x = bouton; const w = document.createTreeWalker(x, 4); while (w.nextNode()) if (mots(w.currentNode)) { n = w.currentNode; break; } }
+        else {
+          const c = document.caretRangeFromPoint ? document.caretRangeFromPoint(e.clientX, e.clientY) : null, z = c && c.startContainer;
+          if (z && z.nodeType === 3 && mots(z) && x.contains(z)) { const g = document.createRange(); g.selectNodeContents(z); const r = g.getBoundingClientRect(); if (e.clientX > r.left - 20 && e.clientX < r.right + 20 && e.clientY > r.top - 12 && e.clientY < r.bottom + 12) { n = z; x = z.parentElement; } }
+        }
+        const st = getComputedStyle(x), image = x.tagName === "IMG" ? x.currentSrc || x.src : n ? "" : (st.backgroundImage.match(/url\("?(https?:[^")]+)/) || [])[1] || "";
+        choisi = x; place();
+        const T = x.tagName, quoi = image ? "Image" : bouton && T !== "A" ? "Bouton" : /^H[1-6]$/.test(T) || (x.parentElement && /^H[1-6]$/.test(x.parentElement.tagName)) ? "Titre" : T === "A" ? (parseFloat(st.paddingLeft) > 6 ? "Bouton" : "Lien") : /^(INPUT|SELECT|TEXTAREA)$/.test(T) ? "Champ" : n ? "Texte" : "Bloc";
+        // Où : le titre visible le plus proche au-dessus
+        let ou = ""; for (const h of document.querySelectorAll("h1,h2,h3")) if (h !== x && !h.contains(x) && h.offsetParent && h.compareDocumentPosition(x) & 4) ou = mots({ data: h.textContent });
+        parent.postMessage({ imagine: "vise", v: { quoi, texte: n ? mots(n) : "", contenu: mots({ data: x.innerText || x.getAttribute("aria-label") || x.placeholder || "" }).slice(0, 120), image, ou: ou.slice(0, 80), couleur: st.color, fond: st.backgroundColor } }, "*");
+      }, true);
+    }
     // Amène l'aperçu jusqu'à une photo, en ouvrant la bonne page si elle est cachée.
     const pause = (n) => new Promise((r) => setTimeout(r, n));
     addEventListener("message", async (e) => {

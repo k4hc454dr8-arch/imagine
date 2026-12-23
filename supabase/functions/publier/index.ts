@@ -1,5 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { connexion, envoyer, pourClient, pourPatron, pret, retrouver } from "./courriel.ts";
+import { remplaceTexte } from "./texte.ts";
 
 // Mise en ligne des projets, comptes clients et signalements.
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
@@ -318,6 +319,24 @@ Deno.serve(async (req) => {
         if (!fait) return json({ erreur: "Le site a changé entre-temps. Rechargez la page." }, 409);
       }
       return json({ ok: true, en_ligne: enLigne, attente: !!p.publie_html && !enLigne });
+    }
+
+    // Changer un texte touché dans l'aperçu, mot pour mot et sans IA
+    if (b.action === "texte") {
+      if (!UUID.test(b.id ?? "")) return json({ erreur: "Projet introuvable." }, 404);
+      if (!user) return json({ erreur: "Connectez-vous pour continuer.", connexion: true }, 401);
+      const avant = String(b.avant ?? "").replace(/\s+/g, " ").trim(), apres = String(b.apres ?? "").replace(/\s+/g, " ").trim().slice(0, 1500);
+      if (!avant || avant.length > 1500 || !apres) return json({ erreur: "Écrivez le nouveau texte." }, 400);
+      const { data: p } = await db.from("projects").select("id,owner,html,publie_html,suspendu,travail,updated_at").eq("id", b.id).maybeSingle();
+      if (!p?.html || p.owner !== user.id || p.suspendu) return json({ erreur: "Projet introuvable." }, 404);
+      if (p.travail) return json({ erreur: "Un changement est en cours. Attendez qu'il soit fini." }, 409);
+      const r = remplaceTexte(p.html, avant, apres);
+      if (r.fiche) return json({ fiche: r.fiche });
+      if (!r.fois) return json({ ia: true });
+      const enLigne = !!p.publie_html && p.publie_html === p.html, h = new Date().toISOString();
+      const { data: fait } = await db.from("projects").update({ html: r.html, updated_at: h, ...(enLigne ? { publie_html: r.html, publie_le: h } : {}) }).eq("id", p.id).eq("updated_at", p.updated_at).select("id").maybeSingle();
+      if (!fait) return json({ erreur: "Le site a changé entre-temps. Rechargez la page." }, 409);
+      return json({ ok: true, fois: r.fois, en_ligne: enLigne, attente: !!p.publie_html && !enLigne });
     }
 
     if (b.action === "publier" || b.action === "retirer") {

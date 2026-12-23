@@ -4,6 +4,12 @@
   const lit = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (e) { return d; } };
   const ecrit = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
 
+  const plan = async (a, info) => {
+    const r = (await (await fetch("https://ojvtvkfuhqxzgktinoli.supabase.co/functions/v1/carte", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ adresse: a.adresse }) })).json()).r;
+    if (r && r.ville && info) info("Pour afficher la carte, écrivez la rue, le code postal et la ville dans l'adresse.");
+    return r;
+  };
+
   /* Fenêtre de connexion : c'est Imagine qui l'affiche, le site ne voit jamais le mot de passe. */
   function fenetre(titre, envoyer) {
     return new Promise((ok) => {
@@ -93,6 +99,7 @@
     let invite = (location.hash.match(/^#partage=([a-z0-9]{8})$/i) || [])[1]?.toUpperCase();
     if (invite) { history.replaceState(null, "", location.pathname + location.search); if (P.lit()?.code === invite) invite = null; }
     return async (nom, a) => {
+      if (nom === "carte") return plan(a);
       if (nom === "partage_etat") {
         if (invite) { const i = invite; invite = null; const r = await fenetrePartage(titre, P, null, i); if (!r.idem) return r; }
         const s = P.lit(); if (!s) return { relie: false };
@@ -130,6 +137,7 @@
     const doit = () => { if (!b.co) throw new Error("Connectez-vous pour continuer."); };
     const un = (id) => { const x = b.l.find((y) => y.id === Number(id)); if (!x) throw new Error("Publication introuvable."); return x; };
     return async (nom, a) => {
+      if (nom === "carte") return cle === "controle" ? null : plan(a, info);
       if (nom === "partage_etat") return { relie: false };
       if (nom === "partage_ouvrir") { info(enLigne ? "Ceci est l'aperçu. Pour partager, touchez « Ouvrir mon vrai site »." : "Aperçu : le partage marchera une fois votre appli en ligne. Un code permettra à chacun de la rejoindre."); return null; }
       if (nom === "envoyer") { info(enLigne ? "Ceci est l'aperçu : rien n'a été envoyé. Pour un vrai essai, touchez « Ouvrir mon vrai site »." : "Aperçu : une fois le site en ligne, cet envoi arrivera dans « Messages »."); return { ok: true }; }

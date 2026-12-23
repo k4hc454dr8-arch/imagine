@@ -1,5 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { appelClaude } from "./ia.ts";
+import { POLICES, verifie } from "./styles.ts";
 
 // Aide autour de la création : baguette magique, questions avant de commencer, correction automatique après le contrôle.
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
@@ -68,6 +69,12 @@ function retouche(html: string, reponse: string) {
   }
   return /<html[\s>]/i.test(s) && /<\/html>/i.test(s) ? s : null;
 }
+async function troisStyles(texte0: string, appli: boolean, vus: string[], avis: string) {
+  const { texte } = await claude((await consigne("styles")).replace("{POLICES}", POLICES.join(", ")), `Type : ${appli ? "appli" : "site"}\n\nLe projet :\n${texte0}\n\n${vus.length ? `Styles déjà montrés, propose autre chose :\n- ${vus.join("\n- ")}\n\n` : ""}${avis ? `Ce que la personne souhaite pour le style : ${avis}` : ""}`, 6000, 90000, null);
+  const styles = verifie(objetJson(texte).styles, appli);
+  if (styles.length < 3) throw new Error("styles illisibles : " + texte.slice(0, 200));
+  return styles;
+}
 const depuis = () => new Date(Date.now() - 86400000).toISOString();
 async function client(req: Request) {
   const t = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
@@ -86,6 +93,12 @@ Deno.serve(async (req) => {
   try {
     const b = await req.json();
     const h = await ipHash(req);
+    // Essai interne de l'administration, protégé par une clé qui n'est qu'en base
+    if (b.action === "styles_essai") {
+      const { data } = await db.from("reglages").select("valeur").eq("cle", "essai_domaine").maybeSingle();
+      if (!data?.valeur?.jeton || data.valeur.jeton !== b.jeton) return json({ erreur: "Interdit." }, 403);
+      return json({ styles: await troisStyles(String(b.projet), b.type === "appli", [], "") });
+    }
     const user = await client(req);
     if (!user) return json({ erreur: "Connectez-vous pour continuer.", connexion: true }, 401);
 
@@ -104,6 +117,19 @@ Deno.serve(async (req) => {
         .filter((q: { question: string }) => q.question);
       if (!questions.length) throw new Error("réponse illisible : " + texte.slice(0, 200));
       return json({ theme: String(j.theme ?? "").slice(0, 60), mot: String(j.mot ?? "").slice(0, 500), questions });
+    }
+
+    // Trois styles différents à comparer avant de lancer la création
+    if (b.action === "styles") {
+      const texte0 = String(b.projet ?? "").trim().slice(0, 10000), appli = b.type === "appli";
+      if (texte0.length < 10) return json({ erreur: "Décrivez d'abord votre projet." }, 400);
+      const { count } = await db.from("journal").select("id", { count: "exact", head: true }).eq("user_id", user.id).eq("action", "styles").gte("created_at", depuis());
+      if ((count ?? 0) >= 12) return json({ erreur: "Vous avez déjà vu beaucoup de styles aujourd'hui. Choisissez parmi ceux-ci, ou réessayez demain." }, 429);
+      const a = await autorise(user.id, "styles", h);
+      if (!a.ok) return json({ erreur: a.erreur, payer: a.payer }, 402);
+      const vus = liste(b.vus, 12, 160), avis = String(b.avis ?? "").trim().slice(0, 500);
+      const styles = await troisStyles(texte0, appli, vus, avis);
+      return json({ styles });
     }
 
     // Discussion avant de modifier un projet : l'IA comprend, questionne et tient la liste des changements
