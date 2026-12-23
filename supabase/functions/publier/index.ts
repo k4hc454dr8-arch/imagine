@@ -104,6 +104,14 @@ Deno.serve(async (req) => {
 
     const user = await client(req);
 
+    // Code pour connecter l'appli de l'écran d'accueil : donné seulement à une personne déjà connectée, pour son propre compte
+    if (b.action === "code_appli") {
+      if (!user?.email) return json({ erreur: "Reconnectez-vous.", connexion: true }, 401);
+      const { data, error } = await db.auth.admin.generateLink({ type: "magiclink", email: user.email });
+      if (error) throw error;
+      return json({ code: data.properties.email_otp });
+    }
+
     // Le propriétaire lit, marque comme lus ou supprime ses messages
     if (b.action === "messages" || b.action === "lus" || ["supprimer_message", "restaurer_message", "confirmer_message", "repondre_message"].includes(b.action)) {
       const l = (Array.isArray(b.projets) ? b.projets : []).filter((x: { id?: string; token?: string }) => UUID.test(x?.id ?? "") && x?.token).slice(0, 50);
