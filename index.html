@@ -976,7 +976,24 @@ document.querySelectorAll("nav.bar button").forEach((b) => b.onclick = () => (lo
 $("#home").onclick = (e) => { e.preventDefault(); location.hash = ""; };
 addEventListener("hashchange", route);
 compter();
-document.addEventListener("visibilitychange", () => { if (!document.hidden) compter(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { compter(); nouvelleVersion(); } });
+// Une nouvelle version d'Imagine est en ligne ? On la charge toute seule, sans couper une création ni un texte en cours
+let regarde = 0;
+async function nouvelleVersion() {
+  const lu = (k) => { try { return +sessionStorage.getItem(k) || 0; } catch { return Date.now(); } };
+  if (Date.now() - regarde < 15000 || Date.now() - lu("imagine_maj") < 120000) return;
+  regarde = Date.now();
+  try {
+    const r = await fetch(location.pathname + "?v=" + Date.now(), { method: "HEAD", cache: "no-store" });
+    const la = Date.parse(r.headers.get("last-modified") || ""), ici = Date.parse(document.lastModified);
+    if (!r.ok || !(la > ici + 1000)) return;
+    const occupe = store.get("imagine_encours", null) || $("dialog[open]") || $(".pense") || $("button[aria-pressed=true]") || [...document.querySelectorAll("#view input,#view textarea")].some((x) => !/checkbox|file|radio/.test(x.type) && x.value !== x.defaultValue) || $("#t_ok");
+    if (occupe) return;
+    sessionStorage.setItem("imagine_maj", Date.now());
+    location.replace(location.pathname + "?maj=" + Date.now() + location.hash);
+  } catch {}
+}
+addEventListener("hashchange", () => setTimeout(nouvelleVersion, 300));
 // Retour depuis le lien reçu par e-mail
 const retour = new URLSearchParams(location.hash.slice(1));
 let avis = "";
@@ -989,6 +1006,7 @@ if (retour.get("access_token")) {
 } else if (retour.get("error")) {
   avis = "Ce lien a expiré ou a déjà servi. Demandez-en un nouveau."; history.replaceState(null, "", location.pathname + "#compte");
 }
+if (/[?&]maj=/.test(location.search)) history.replaceState(null, "", location.pathname + location.hash);
 const par = new URLSearchParams(location.search), session = par.get("paiement"), projet = par.get("projet");
 if (session || projet) history.replaceState(null, "", location.pathname + (projet && /^[0-9a-f-]{36}$/i.test(projet) ? "#p/" + projet : "#projets"));
 async function retourPaiement() {
@@ -1003,7 +1021,7 @@ async function retourPaiement() {
 const enCours = store.get("imagine_encours", null);
 if (session) retourPaiement(); else if (enCours && Date.now() - enCours.date < 86400000) ecranConstruction(enCours.idee, enCours.modif, enCours);
 else if (avis) ecranCompte(avis);
-else route();
+else { route(); setTimeout(nouvelleVersion, 800); }
 </script>
 </body>
 </html>
