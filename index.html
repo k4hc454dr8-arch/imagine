@@ -914,7 +914,7 @@ function ecranOffre(msg) {
   ${l.length ? `<p class="note">Choisissez le projet à mettre en ligne :</p><div class="list">${l.map((p) => `<button class="item" type="button" data-id="${esc(p.id)}"><b>${esc(p.title)}</b>${IC.arrow}</button>`).join("")}</div>` : ""}`;
   document.querySelectorAll(".item").forEach((b) => b.onclick = () => (location.hash = "#p/" + b.dataset.id)); scrollTo(0, 0);
 }
-const detailPrix = () => `<ul class="avant"><li>Votre site en ligne avec son propre nom en .fr, renouvelé tant que vous êtes abonné</li><li>Messages, réservations et commandes reçus</li><li>30 changements par mois et 3 nouvelles créations</li></ul><p class="tarif"><b>${euros(TARIF.mise_en_ligne)}</b> aujourd'hui, ${TARIF.jours_inclus} jours inclus<br>puis ${euros(TARIF.mois)} par mois, sans engagement</p>`;
+const detailPrix = (k) => `<ul class="avant"><li>Votre ${k === "appli" ? "appli" : "site"} en ligne avec son propre nom en .fr, renouvelé tant que vous êtes abonné</li><li>Messages, réservations et commandes reçus</li><li>30 changements par mois et 3 nouvelles créations</li></ul><p class="tarif"><b>${euros(TARIF.mise_en_ligne)}</b> aujourd'hui, ${TARIF.jours_inclus} jours inclus<br>puis ${euros(TARIF.mois)} par mois, sans engagement</p>`;
 
 /* ---------- Mise en ligne ---------- */
 const enAdresse = (t) => String(t || "").split(/ [–|·:-] /)[0].normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 40).replace(/^-+|-+$/g, "");
@@ -928,7 +928,7 @@ function blocEnLigne(p, moi, info) {
   };
   if (!p.publie_le) {
     z.innerHTML = `
-    <label class="lab" for="adr">Adresse de votre site</label>
+    <label class="lab" for="adr">Adresse de votre ${p.kind === "appli" ? "appli" : "site"}</label>
     <div class="adr"><span>…/s/?</span><input id="adr" maxlength="40" autocapitalize="none" autocorrect="off" spellcheck="false" value="${esc(p.slug || enAdresse(p.title))}"></div>
     ${(() => { const f = lisFiche(p.html || ""), n = f ? manquants(f).length : 0; return n ? `<p class="lab" style="text-align:center">⚠️ Il manque encore ${n} info${n > 1 ? "s" : ""} (prix, coordonnées…). <button type="button" class="link" style="display:inline;margin:0;padding:6px 0" onclick="blocFicheOuvre()">Les remplir</button></p>` : ""; })()}
     <div id="domaine"></div>
@@ -938,7 +938,7 @@ function blocEnLigne(p, moi, info) {
     <p id="reste2"></p>`;
     if (connecte()) blocDomaine(p);
     let regle = false;
-    const pasPaye = (d) => { regle = false; if (!$("#aPayer")) return; $("#aPayer").innerHTML = `<div class="card fort" style="margin:4px 0">${detailPrix()}</div>`; $("#valider").textContent = "Mettre en ligne · " + euros(d.abonnement ? TARIF.mois : TARIF.mise_en_ligne); $("#reste2").textContent = d.changements == null ? "" : d.changements > 0 ? `Encore ${d.changements} changement${d.changements > 1 ? "s" : ""} offert${d.changements > 1 ? "s" : ""} avant la mise en ligne.` : "Vos changements offerts sont utilisés."; };
+    const pasPaye = (d) => { regle = false; if (!$("#aPayer")) return; $("#aPayer").innerHTML = `<div class="card fort" style="margin:4px 0">${detailPrix(p.kind)}</div>`; $("#valider").textContent = "Mettre en ligne · " + euros(d.abonnement ? TARIF.mois : TARIF.mise_en_ligne); $("#reste2").textContent = d.changements == null ? "" : d.changements > 0 ? `Encore ${d.changements} changement${d.changements > 1 ? "s" : ""} offert${d.changements > 1 ? "s" : ""} avant la mise en ligne.` : "Vos changements offerts sont utilisés."; };
     if (connecte()) publier({ action: "droits", id: p.id }).then((d) => { if (d.admin || d.paye) { regle = true; if ($("#reste2")) $("#reste2").textContent = d.admin ? "Compte administrateur : mise en ligne gratuite." : "Déjà réglé."; } else pasPaye(d); }).catch(() => {}); else pasPaye({});
     const payer = async (b) => {
       b.disabled = true; b.textContent = "Ouverture du paiement…";
@@ -995,7 +995,7 @@ async function blocDomaine(p, paye, actif) {
     if ($("#dchange")) $("#dchange").onclick = () => choisir();
   };
   const choisir = (note) => {
-    z.innerHTML = `<div class="card dom"><b>Votre nom de domaine en .fr</b><p class="lab" style="margin:0">Compris dans le prix. C'est l'adresse que vos clients taperont, par exemple <b>${esc(enAdresse(p.title).split("-")[0] || "monsite")}.fr</b></p>
+    z.innerHTML = `<div class="card dom"><b>Votre nom de domaine en .fr</b><p class="lab" style="margin:0">Compris dans le prix. C'est l'adresse à taper pour ouvrir votre ${p.kind === "appli" ? "appli" : "site"}, par exemple <b>${esc(enAdresse(p.title) || "monsite")}.fr</b></p>
       ${note ? `<p class="err" style="margin:0">${esc(note)}</p>` : ""}
       <label class="lab" for="dnom">Le nom que vous voulez</label><div class="adr"><input id="dnom" maxlength="50" autocapitalize="none" autocorrect="off" spellcheck="false" value="${esc(p.slug || enAdresse(p.title))}"><span>.fr</span></div>
       <button type="button" class="pill mid verif" id="dvoir" aria-live="polite">Vérifier s'il est libre</button><div id="dres" role="status"></div>
