@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <title>Imagine</title>
 <style>
@@ -16,18 +16,18 @@ footer a,footer button{color:#6b5847;background:none;border:0;font:inherit;paddi
 dialog{border:0;border-radius:20px;padding:22px;width:min(92vw,400px);color:inherit}dialog::backdrop{background:rgba(30,20,10,.5)}
 h2{margin:0 0 8px;font-size:20px}textarea{width:100%;font:inherit;padding:12px;border:1px solid #cdbda9;border-radius:12px}
 .b{display:flex;gap:10px;justify-content:flex-end;margin-top:14px}.b button{font:inherit;padding:10px 16px;border-radius:12px;border:1px solid #cdbda9;background:#fff;color:inherit;min-height:44px}.b .ok{background:#b5451b;border-color:#b5451b;color:#fff}
-footer #mes{background:#b5451b;color:#fff;font-weight:700;padding:6px 14px;margin:6px 0;border-radius:18px;white-space:nowrap}footer{font-size:12px!important}#dmr{display:grid;gap:10px}#dmr[hidden],.pt[hidden]{display:none}#dmr input{height:48px;padding:0 12px;border:1px solid #cdbda9;border-radius:12px;font-size:16px}#dmr .ok{min-height:48px;border:0;border-radius:12px;background:#b5451b;color:#fff;font:600 15px system-ui}#dmo{margin:0;font-size:14px}#dmo:empty{display:none}#nb{display:inline-block;min-width:20px;margin-left:6px;padding:0 6px;border-radius:10px;background:#c0392b;color:#fff;font-style:normal;font-size:12px;line-height:20px;text-align:center}#nb[hidden]{display:none}
-#dm{padding:16px;width:min(94vw,460px)}#dm[open]{display:flex;flex-direction:column;gap:10px;height:min(82dvh,640px)}#dm header{display:flex;justify-content:space-between;align-items:center}#dm h2{margin:0}#dmx{width:44px;height:44px;border:0;background:#f3e6d6;border-radius:22px;font-size:16px;color:inherit}
-#dml{display:flex;gap:8px;overflow-x:auto;padding-bottom:2px}#dml[hidden]{display:none}#dml button{flex:none;min-height:40px;padding:0 14px;border:1px solid #cdbda9;border-radius:20px;background:#fff;color:inherit;font:600 14px system-ui}#dml [aria-current]{background:#ffe0b8;border-color:#e0a35a}
-#dmc{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:8px;min-height:0}#dmc p{margin:0;max-width:84%;padding:9px 13px;border-radius:16px;white-space:pre-line;overflow-wrap:anywhere}#dmc .patron{background:#f3e6d6;align-self:flex-start}#dmc .client{background:#b5451b;color:#fff;align-self:flex-end}#dmc .rec{max-width:100%;font-size:14px;background:#fff8ee;border:1px solid #efcfa6}#dmc .conf{align-self:center;background:#e2f3e8;color:#17623a;font-weight:700;font-size:14px}#dmc small{display:block;font-size:11px;opacity:.75}
-#dmf{display:flex;gap:8px}#dmf[hidden]{display:none}#dmf textarea{flex:1;height:48px;resize:none;font-size:16px}#dmf .ok{font:600 15px system-ui;padding:0 16px;border:0;border-radius:12px;background:#b5451b;color:#fff;min-height:48px}#dme{margin:0;color:#a32318;font-size:14px}#dme:empty{display:none}.pt{margin:0;font-size:12px;color:#6b5847}.pt button{border:0;background:none;padding:6px 0;font:inherit;text-decoration:underline;color:inherit}
+body{padding-top:env(safe-area-inset-top)}footer #mes{background:linear-gradient(170deg,rgba(255,255,255,.8),rgba(206,234,254,.8));border:1px solid #a9d5f3;color:#1d4c6b;font-weight:600;padding:6px 14px;margin:7px 0;border-radius:18px 18px 18px 5px;white-space:nowrap;box-shadow:0 2px 6px rgba(80,150,205,.18)}footer .ret{padding:6px 14px;border:1px solid #cdbda9;border-radius:18px;background:#fff;color:#2a1f17;font-weight:700}footer{font-size:12px!important}#dmr{display:grid;gap:10px}#dmr[hidden],.pt[hidden]{display:none}#dmr input{height:48px;padding:0 12px;border:1px solid #cdbda9;border-radius:12px;font-size:16px}#dmr .ok{min-height:48px;border:0;border-radius:12px;background:#b5451b;color:#fff;font:600 15px system-ui}#dmo{margin:0;font-size:14px}#dmo:empty{display:none}#nb{display:inline-block;min-width:20px;margin-left:6px;padding:0 6px;border-radius:10px;background:#c0392b;color:#fff;font-style:normal;font-size:12px;line-height:20px;text-align:center}#nb[hidden]{display:none}
+#dm{background:linear-gradient(170deg,rgba(255,255,255,.93),rgba(218,240,255,.93));border:1px solid #a9d5f3;border-radius:28px 28px 28px 8px;-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);padding:16px;width:min(94vw,460px)}#dm[open]{display:flex;flex-direction:column;gap:10px;height:min(82dvh,640px)}#dm header{display:flex;justify-content:space-between;align-items:center}#dm h2{margin:0}#dmx{width:44px;height:44px;border:0;background:rgba(255,255,255,.85);border-radius:22px;font-size:16px;color:inherit}
+#dml{display:flex;gap:8px;overflow-x:auto;padding-bottom:2px}#dml[hidden]{display:none}#dml button{flex:none;min-height:40px;padding:0 14px;border:1px solid #cdbda9;border-radius:20px;background:#fff;color:inherit;font:600 14px system-ui}#dml [aria-current]{background:#c9e7fd;border-color:#7fbfe9}
+#dmc{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:8px;min-height:0}#dmc p{margin:0;max-width:84%;padding:9px 13px;border-radius:16px;white-space:pre-line;overflow-wrap:anywhere}#dmc .patron{background:rgba(255,255,255,.85);align-self:flex-start}#dmc .client{background:linear-gradient(180deg,#e3f3ff,#c9e7fd);border:1px solid #a9d5f3;color:#12374f;align-self:flex-end}#dmc .rec{max-width:100%;font-size:14px;background:rgba(255,255,255,.6);border:1px solid #c5e2f6}#dmc .conf{align-self:center;background:#e2f3e8;color:#17623a;font-weight:700;font-size:14px}#dmc small{display:block;font-size:11px;opacity:.75}
+#dmf{display:flex;gap:8px}#dmf[hidden]{display:none}#dmf textarea{flex:1;height:48px;resize:none;font-size:16px}#dmf .ok{font:600 15px system-ui;padding:0 16px;border:0;border-radius:20px;background:#2478ae;color:#fff;min-height:48px}#dme{margin:0;color:#a32318;font-size:14px}#dme:empty{display:none}.pt{margin:0;font-size:12px;color:#6b5847}.pt button{border:0;background:none;padding:6px 0;font:inherit;text-decoration:underline;color:inherit}
 </style>
 </head>
 <body>
 <p id="msg" role="status">Chargement…</p>
 <iframe id="f" hidden title="Site"></iframe>
 <p id="info" role="status" hidden></p>
-<footer><a href="../">Créé avec Imagine</a><button type="button" id="mes" hidden>💬 Mes commandes<i id="nb" hidden></i></button><button type="button" id="sig" hidden>Signaler</button></footer>
+<footer><a href="../" id="cree">Créé avec Imagine</a><button type="button" id="mes" hidden>💬 Mes commandes<i id="nb" hidden></i></button><button type="button" id="sig" hidden>Signaler</button></footer>
 <dialog id="d"><form method="dialog"><h2>Signaler ce site</h2><label for="m">Quel est le problème ? (arnaque, contenu illégal, copie…)</label><textarea id="m" rows="4" maxlength="1000"></textarea><p id="r" role="status"></p><div class="b"><button value="non">Fermer</button><button type="button" class="ok" id="env">Envoyer</button></div></form></dialog>
 <dialog id="dm" aria-labelledby="dmt"><header><h2 id="dmt">Mes commandes et messages</h2><button type="button" id="dmx" aria-label="Fermer">✕</button></header><nav id="dml" hidden></nav><div id="dmc"></div><form id="dmf"><textarea id="dmi" rows="1" maxlength="1000" placeholder="Votre message" aria-label="Votre message"></textarea><button class="ok">Envoyer</button></form><p id="dme" role="alert"></p><form id="dmr" hidden><p style="margin:0">Vous avez déjà commandé ou écrit ici ? Indiquez l'<b>e-mail</b> donné à ce moment-là : vous recevrez le lien de votre discussion.</p><input id="dmm" type="email" autocomplete="email" placeholder="vous@exemple.fr" aria-label="Votre e-mail"><button class="ok">Retrouver mes commandes</button><p id="dmo" role="status"></p></form><p class="pt" id="dmp">Discussion gardée sur ce téléphone. <button type="button" id="dmk">Copier mon lien privé</button></p></dialog>
 <script src="../cadre.js?v=6"></script>
@@ -36,6 +36,12 @@ footer #mes{background:#b5451b;color:#fff;font-weight:700;padding:6px 14px;margi
 const BASE = "https://ojvtvkfuhqxzgktinoli.supabase.co/functions/v1/", API = BASE + "publier";
 const $ = (i) => document.getElementById(i);
 const slug = window.IMAGINE_SLUG || decodeURIComponent(location.search.slice(1).split("&")[0].replace(/=$/, ""));
+// Ouvert par son propriétaire depuis Imagine : un bouton pour y revenir
+if (location.hash === "#retour") {
+  history.replaceState(null, "", location.pathname + location.search);
+  const c = $("cree"); c.textContent = "‹ Imagine"; c.className = "ret"; c.href = "https://k4hc454dr8-arch.github.io/imagine/#projets";
+  c.onclick = (e) => { if (history.length > 1) { e.preventDefault(); history.back(); } };
+}
 let minut;
 const info = (t) => { $("info").textContent = t; $("info").hidden = false; clearTimeout(minut); minut = setTimeout(() => ($("info").hidden = true), 5000); };
 const appel = (b) => fetch(API, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }).then((r) => r.json());
