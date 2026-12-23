@@ -25,14 +25,21 @@ async function copier(id: number, src: string) {
   return adresse;
 }
 
-async function chercher(q: string, sens: string) {
-  const cle = `melodie|${q}|${sens}`;
-  const { data } = await db.from("banque").select("resultats").eq("requete", cle).gte("created_at", new Date(Date.now() - 20 * 3600000).toISOString()).maybeSingle();
-  if (data) return data.resultats as { id: number; src: string; auteur: string }[];
-  const p = new URLSearchParams({ key: PIXA(), q: q.slice(0, 100), lang: "fr", image_type: "photo", safesearch: "true", min_width: "900", per_page: "12", ...(sens ? { orientation: sens === "portrait" ? "vertical" : "horizontal" } : {}) });
+async function pixabay(q: string, sens: string, lang: string) {
+  const p = new URLSearchParams({ key: PIXA(), q: q.slice(0, 100), lang, image_type: "photo", safesearch: "true", min_width: "900", per_page: "12", ...(sens ? { orientation: sens === "portrait" ? "vertical" : "horizontal" } : {}) });
   const r = await fetch("https://pixabay.com/api/?" + p, { signal: AbortSignal.timeout(10000) });
   if (!r.ok) throw new Error("Pixabay " + r.status);
-  const l = ((await r.json()).hits ?? []).map((h: { id: number; largeImageURL: string; webformatURL: string; user: string }) => ({ id: h.id, src: h.largeImageURL || h.webformatURL, auteur: h.user }));
+  return ((await r.json()).hits ?? []).map((h: { id: number; largeImageURL: string; webformatURL: string; user: string }) => ({ id: h.id, src: h.largeImageURL || h.webformatURL, auteur: h.user }));
+}
+// Cherche en français et en anglais, puis mélange (« rap » en français donne des râpes de cuisine…)
+async function chercher(q: string, sens: string) {
+  const cle = `melodie2|${q}|${sens}`;
+  const { data } = await db.from("banque").select("resultats").eq("requete", cle).gte("created_at", new Date(Date.now() - 20 * 3600000).toISOString()).maybeSingle();
+  if (data) return data.resultats as { id: number; src: string; auteur: string }[];
+  const fr = q.replace(/\brap\b/gi, "rappeur").replace(/\brappeurs?\b/gi, "rappeur");
+  const [a, b] = await Promise.all([pixabay(q, sens, "en").catch(() => []), pixabay(fr, sens, "fr").catch(() => [])]);
+  const vus = new Set<number>(), l: { id: number; src: string; auteur: string }[] = [];
+  for (let i = 0; i < Math.max(a.length, b.length); i++) for (const h of [a[i], b[i]]) if (h && !vus.has(h.id)) { vus.add(h.id); l.push(h); }
   await db.from("banque").upsert({ requete: cle, resultats: l, created_at: new Date().toISOString() });
   return l;
 }
