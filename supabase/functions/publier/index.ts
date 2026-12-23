@@ -84,7 +84,7 @@ Deno.serve(async (req) => {
     const user = await client(req);
 
     // Le propriétaire lit, marque comme lus ou supprime ses messages
-    if (b.action === "messages" || b.action === "lus" || b.action === "supprimer_message") {
+    if (b.action === "messages" || b.action === "lus" || ["supprimer_message", "restaurer_message", "confirmer_message"].includes(b.action)) {
       const l = (Array.isArray(b.projets) ? b.projets : []).filter((x: { id?: string; token?: string }) => UUID.test(x?.id ?? "") && x?.token).slice(0, 50);
       const titres = new Map<string, string>();
       if (l.length) {
@@ -98,16 +98,25 @@ Deno.serve(async (req) => {
       const ids = [...titres.keys()];
       if (!ids.length) return json({ messages: [], non_lus: 0 });
       if (b.action === "supprimer_message") {
-        await db.from("messages").delete().eq("id", Number(b.message) || 0).in("project_id", ids);
+        // Corbeille : effacé pour de bon au bout de 7 jours
+        await db.from("messages").update({ supprime_le: new Date().toISOString() }).eq("id", Number(b.message) || 0).in("project_id", ids).throwOnError();
+        return json({ ok: true });
+      }
+      if (b.action === "restaurer_message") {
+        await db.from("messages").update({ supprime_le: null }).eq("id", Number(b.message) || 0).in("project_id", ids).throwOnError();
+        return json({ ok: true });
+      }
+      if (b.action === "confirmer_message") {
+        await db.from("messages").update({ confirme_le: b.oui === false ? null : new Date().toISOString() }).eq("id", Number(b.message) || 0).in("project_id", ids).throwOnError();
         return json({ ok: true });
       }
       if (b.action === "lus") {
         await db.from("messages").update({ lu: true }).in("project_id", ids).eq("lu", false).lte("id", Number(b.jusqua) || 0);
         return json({ ok: true });
       }
-      const { count } = await db.from("messages").select("id", { count: "exact", head: true }).in("project_id", ids).eq("lu", false);
+      const { count } = await db.from("messages").select("id", { count: "exact", head: true }).in("project_id", ids).eq("lu", false).is("supprime_le", null);
       if (b.compte) return json({ non_lus: count ?? 0 });
-      const { data } = await db.from("messages").select("id,project_id,type,champs,lu,created_at").in("project_id", ids).order("id", { ascending: false }).limit(100);
+      const { data } = await db.from("messages").select("id,project_id,type,champs,lu,created_at,confirme_le,supprime_le").in("project_id", ids).order("id", { ascending: false }).limit(100);
       return json({ non_lus: count ?? 0, messages: (data ?? []).map((m) => ({ ...m, site: titres.get(m.project_id) })) });
     }
 
