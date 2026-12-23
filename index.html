@@ -601,7 +601,7 @@ function ecranConstruction(idee, modif, reprise) {
       if (soucis.length) avertir[fin.id] = soucis;
       saveMine({ id: fin.id, token: fin.token, title: p.title || "Mon projet", kind: p.kind, date: Date.now() });
       if (!modif) { brouillon = ""; store.set("imagine_brouillon", ""); await appelIA({ action: "rattacher_photos", id: fin.id, token: fin.token }, 15000).catch(() => {}); }
-      else { store.set("imagine_disc_" + fin.id, null); store.set("imagine_modifs", { ...store.get("imagine_modifs", {}), [fin.id]: 1 }); }
+      else { const fx = store.get("imagine_faits", null); if (fx && fx.id === fin.id) store.set("imagine_faits", { ...fx, ok: true }); store.set("imagine_disc_" + fin.id, null); store.set("imagine_modifs", { ...store.get("imagine_modifs", {}), [fin.id]: 1 }); }
       if (moi !== tour) { if (!$("#pct") && location.hash !== "#p/" + fin.id) { $("#cours")?.remove(); toast("« " + (p.title || "Votre projet") + " » est prêt dans Mes projets."); } return; }
       if (location.hash === "#p/" + fin.id) ecranApercu(fin.id); else location.hash = "#p/" + fin.id;
     })
@@ -614,6 +614,8 @@ async function ecranApercu(id, msg) {
   $("#view").innerHTML = `<p class="note">Chargement…</p>`;
   let p;
   try { p = await voir(id); } catch (e) { $("#view").innerHTML = `<p class="empty">${esc(e.message)}</p>`; return; }
+  const fx = store.get("imagine_faits", null), faits = fx && fx.id === id && fx.ok && !msg ? fx.l : null;
+  if (faits) store.set("imagine_faits", null);
   $("#view").innerHTML = `
   <div class="top" style="padding-top:12px">
     <div class="row" style="justify-content:space-between"><button class="round" id="back" aria-label="Mes projets">${IC.back}</button></div>
@@ -622,6 +624,7 @@ async function ecranApercu(id, msg) {
   </div>
   <div class="frame"><iframe title="Aperçu de ${esc(p.title || "votre projet")}" id="pv"></iframe></div>
   <button class="link" id="big" type="button">Ouvrir l'aperçu en grand ›</button>
+  ${faits ? `<div class="card" id="faits" role="status"><b>✓ C'est fait. Voici ce qui a changé :</b><ul class="avant">${faits.map((x) => `<li>${esc(x)}</li>`).join("")}</ul><p class="lab" style="margin:0">Faites défiler l'aperçu jusqu'à ces endroits. Le reste n'a pas bougé.</p></div>` : ""}
   ${moi ? `
   <p class="err ${msg ? "" : "hidden"}" id="errbox" role="alert" style="margin:6px 20px 0">${esc(msg || "")}</p>
   <section class="card disc" aria-label="Discuter de mes changements"><b>Un changement ? Parlons-en d'abord</b>
@@ -682,7 +685,7 @@ function discussion(p, moi) {
   }
   async function appliquer() {
     $("#applique").disabled = true; await bande.pret; if (!inp.isConnected) return;
-    const lp = listePhotos(bande.l);
+    const lp = listePhotos(bande.l); store.set("imagine_faits", { id: p.id, l: c.plan });
     ecranConstruction(("Applique tous ces changements, et rien d'autre :\n" + c.plan.map((x, i) => `${i + 1}. ${x}`).join("\n")).slice(0, 2990 - lp.length) + lp, { id: p.id, token: moi.token, title: p.title });
   }
   $("#dchoix").onclick = (e) => { const b = e.target.closest(".chip"); if (b) dire(b.textContent); };
