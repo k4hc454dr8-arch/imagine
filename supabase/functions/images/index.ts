@@ -1,11 +1,12 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { dessiner, empreinte, installer } from "./dessin.ts";
 
 // Banque d'images : remplace les adresses banque://mots-cles écrites par l'IA par de vraies photos Pixabay,
 // copiées dans notre stockage (Pixabay interdit d'afficher ses images directement depuis son site).
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, "Content-Type": "application/json" } });
-const UUID = /^[0-9a-f-]{36}$/i, MOTIF = /banque:\/\/([a-z0-9][a-z0-9_%+-]*)(?:\/(paysage|portrait))?/gi, MAX = 16;
+const UUID = /^[0-9a-f-]{36}$/i, DESSIN = /creation:\/\/([a-z0-9][a-z0-9_%+-]*)(?:\/(?:paysage|portrait))?/gi, DESSINS_MAX = 5, MOTIF = /banque:\/\/([a-z0-9][a-z0-9_%+-]*)(?:\/(paysage|portrait))?/gi, MAX = 16;
 const VIDE = "data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 40 30%27%3E%3Crect width=%2740%27 height=%2730%27 fill=%27%23d9cfc4%27/%3E%3C/svg%3E";
 // Tolère un texte copié en trop autour de la clé (« Votre clé API : … »)
 const CLE = () => { const t = Deno.env.get("PIXABAY_KEY") ?? ""; return t.match(/\d+-[0-9a-f]{25}/i)?.[0] ?? t.trim(); };
@@ -38,6 +39,30 @@ async function copier(p: Photo, large: boolean) {
   if (error) throw error;
   return adresse;
 }
+const lisible = (t: string) => decodeURIComponent(t.replace(/%(?![0-9a-f]{2})/gi, "")).toLowerCase().replace(/[-_+\s]+/g, " ").trim();
+async function permis(cible: string, max: number) {
+  const { count } = await db.from("envois").select("id", { count: "exact", head: true }).eq("cible", cible).gte("created_at", new Date(Date.now() - 86400000).toISOString());
+  return (count ?? 0) < max;
+}
+// creation://mots : image créée par l'IA, gardée dans notre stockage
+async function creer(html: string, projet: string) {
+  const liste = [...new Map([...html.matchAll(DESSIN)].map((m) => [m[0], m[1]])).entries()];
+  if (!liste.length) return { html, faits: 0 };
+  const { data: r } = await db.from("reglages").select("valeur").eq("cle", "dessins").maybeSingle();
+  const table = new Map<string, string>(); let faits = 0;
+  await Promise.all(liste.map(async ([brut, m], i) => {
+    const mots = lisible(m), chemin = `creation/${await empreinte(projet + "|" + mots)}.jpg`, adresse = db.storage.from("photos").getPublicUrl(chemin).data.publicUrl;
+    if ((await fetch(adresse, { method: "HEAD" })).ok) { table.set(brut, adresse); return; }
+    if (i >= DESSINS_MAX || !r || !(await permis("dessin:" + projet, 15)) || !(await permis("dessins", 110))) { table.set(brut, VIDE); return; }
+    try {
+      const im = await dessiner(r.valeur, mots);
+      const { error } = await db.storage.from("photos").upload(chemin, im, { contentType: "image/jpeg", upsert: true, cacheControl: "31536000" }); if (error) throw error;
+      await db.from("envois").insert([{ ip_hash: "dessin", cible: "dessin:" + projet }, { ip_hash: "dessin", cible: "dessins" }]);
+      table.set(brut, adresse); faits++;
+    } catch (e) { console.error(mots, (e as Error).message); if (/NSFW|4006|limit|neurons|flagged/i.test((e as Error).message)) table.set(brut, VIDE); }
+  }));
+  return { html: html.replace(DESSIN, (m) => table.get(m) ?? m), faits };
+}
 async function remplir(html: string) {
   const liste = [...new Map([...html.matchAll(MOTIF)].map((m) => [m[0], { brut: m[0], q: decodeURIComponent(m[1].replace(/%(?![0-9a-f]{2})/gi, "")).toLowerCase().replace(/[-_+\s]+/g, " ").trim(), sens: (m[2] ?? "").toLowerCase() }])).values()];
   const pris = new Set<number>(), poses: { brut: string; adresse: string }[] = [];
@@ -59,6 +84,8 @@ Deno.serve(async (req) => {
     if (b.action === "essai") {
       const { data } = await db.from("reglages").select("valeur").eq("cle", "essai_domaine").maybeSingle();
       if (!data?.valeur?.jeton || data.valeur.jeton !== b.jeton) return json({ erreur: "Interdit." }, 403);
+      if (b.quoi === "installer") { const v = await installer(); await db.from("reglages").upsert({ cle: "dessins", valeur: v }).throwOnError(); return json({ ok: true, adresse: v.adresse }); }
+      if (b.quoi === "dessin") { const { data: r } = await db.from("reglages").select("valeur").eq("cle", "dessins").single(); try { const im = await dessiner(r!.valeur, String(b.mots)); return new Response(im, { headers: { ...cors, "Content-Type": "image/jpeg" } }); } catch (e) { return json({ erreur: (e as Error).message }, 502); } }
       const probleme = await chercher("flower", "").then(() => null, (e) => e.message.replaceAll(CLE() || "~", "***"));
       return json({ probleme, ...(await remplir(String(b.html ?? "").slice(0, 5000))) });
     }
@@ -67,12 +94,12 @@ Deno.serve(async (req) => {
     let permis = !!p && p.edit_token === b.token;
     if (p?.owner && !permis) { const { data: u } = await db.auth.getUser((req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "")); permis = u.user?.id === p.owner; }
     if (!p || !permis) return json({ erreur: "Projet introuvable." }, 404);
-    if (!p.html || !p.html.includes("banque://")) return json({ ok: true, change: false });
-    const r = await remplir(p.html);
+    if (!p.html || !/(banque|creation):\/\//.test(p.html)) return json({ ok: true, change: false });
+    const c = await creer(p.html, p.id), r = await remplir(c.html);
     if (r.html === p.html) return json({ ok: true, change: false });
     // Ne touche à rien si le site a changé entre-temps
     const { data: fait } = await db.from("projects").update({ html: r.html }).eq("id", p.id).eq("updated_at", p.updated_at).select("id").maybeSingle();
-    return json({ ok: true, change: !!fait, total: r.total, posees: r.posees });
+    return json({ ok: true, change: !!fait, total: r.total, posees: r.posees, dessins: c.faits });
   } catch (e) {
     console.error(e);
     return json({ erreur: "Les photos ne répondent pas pour le moment." }, 500);
