@@ -76,15 +76,36 @@ Deno.serve(async (req) => {
       const { count: tot } = await db.from("messages").select("id", { count: "exact", head: true }).eq("project_id", p.id).gte("created_at", depuis);
       if ((moi ?? 0) >= 20 || (tot ?? 0) >= 300) return json({ erreur: "Trop d'envois aujourd'hui. Réessayez demain." }, 429);
       const type = ["contact", "reservation", "commande", "devis", "inscription"].includes(b.type) ? b.type : "message";
-      const { error } = await db.from("messages").insert({ project_id: p.id, type, champs, ip_hash: h });
+      const { data: neuf, error } = await db.from("messages").insert({ project_id: p.id, type, champs, ip_hash: h }).select("suivi").single();
       if (error) throw error;
-      return json({ ok: true });
+      return json({ ok: true, suivi: neuf.suivi }); // clé secrète du client pour retrouver sa discussion
+    }
+
+    // Le client suit sa demande et discute avec le propriétaire, grâce à sa clé secrète
+    if (b.action === "suivi" || b.action === "suivi_ecrire") {
+      const cles = (Array.isArray(b.jetons) ? b.jetons : [b.jeton]).filter((x: unknown) => typeof x === "string" && UUID.test(x)).slice(0, 20);
+      const { data: p } = await db.from("projects").select("id,suspendu,publie_html,actif_jusqua").eq("slug", String(b.slug || "")).maybeSingle();
+      if (!p?.publie_html || p.suspendu || !(Date.parse(p.actif_jusqua) > Date.now())) return json({ erreur: "Ce site n'est plus en ligne." }, 404);
+      if (!cles.length) return json({ demandes: [] });
+      const { data: l } = await db.from("messages").select("id,suivi,type,champs,created_at,confirme_le").eq("project_id", p.id).in("suivi", cles).order("id", { ascending: false });
+      if (!l?.length) return b.action === "suivi" ? json({ demandes: [] }) : json({ erreur: "Cette discussion n'existe plus." }, 404);
+      if (b.action === "suivi_ecrire") {
+        const texte = String(b.texte ?? "").trim().slice(0, 1000); if (!texte) return json({ erreur: "Écrivez un message." }, 400);
+        const { count } = await db.from("echanges").select("id", { count: "exact", head: true }).eq("message_id", l[0].id).eq("de", "client").gte("created_at", new Date(Date.now() - 86400000).toISOString());
+        if ((count ?? 0) >= 40) return json({ erreur: "Trop de messages aujourd'hui. Réessayez demain." }, 429);
+        await db.from("echanges").insert({ message_id: l[0].id, de: "client", texte }).throwOnError();
+        await db.from("messages").update({ supprime_le: null }).eq("id", l[0].id).throwOnError();
+        return json({ ok: true });
+      }
+      const { data: e } = await db.from("echanges").select("id,message_id,de,texte,lu,created_at").in("message_id", l.map((m) => m.id)).order("id").limit(1000);
+      if (b.vu) await db.from("echanges").update({ lu: true }).in("message_id", l.map((m) => m.id)).eq("de", "patron").eq("lu", false);
+      return json({ demandes: l.map(({ id, ...m }) => ({ ...m, echanges: (e ?? []).filter((x) => x.message_id === id).map(({ message_id: _, ...x }) => x) })) });
     }
 
     const user = await client(req);
 
     // Le propriétaire lit, marque comme lus ou supprime ses messages
-    if (b.action === "messages" || b.action === "lus" || ["supprimer_message", "restaurer_message", "confirmer_message"].includes(b.action)) {
+    if (b.action === "messages" || b.action === "lus" || ["supprimer_message", "restaurer_message", "confirmer_message", "repondre_message"].includes(b.action)) {
       const l = (Array.isArray(b.projets) ? b.projets : []).filter((x: { id?: string; token?: string }) => UUID.test(x?.id ?? "") && x?.token).slice(0, 50);
       const titres = new Map<string, string>();
       if (l.length) {
@@ -106,18 +127,33 @@ Deno.serve(async (req) => {
         await db.from("messages").update({ supprime_le: null }).eq("id", Number(b.message) || 0).in("project_id", ids).throwOnError();
         return json({ ok: true });
       }
+      if (b.action === "repondre_message") {
+        const texte = String(b.texte ?? "").trim().slice(0, 1000); if (!texte) return json({ erreur: "Écrivez un message." }, 400);
+        const { data: m } = await db.from("messages").select("id").eq("id", Number(b.message) || 0).in("project_id", ids).maybeSingle();
+        if (!m) return json({ erreur: "Message introuvable." }, 404);
+        const { count } = await db.from("echanges").select("id", { count: "exact", head: true }).eq("message_id", m.id).eq("de", "patron").gte("created_at", new Date(Date.now() - 86400000).toISOString());
+        if ((count ?? 0) >= 100) return json({ erreur: "Trop de messages aujourd'hui dans cette discussion." }, 429);
+        const { data: e } = await db.from("echanges").insert({ message_id: m.id, de: "patron", texte }).select("id,de,texte,lu,created_at").single().throwOnError();
+        return json({ ok: true, echange: e });
+      }
       if (b.action === "confirmer_message") {
         await db.from("messages").update({ confirme_le: b.oui === false ? null : new Date().toISOString() }).eq("id", Number(b.message) || 0).in("project_id", ids).throwOnError();
         return json({ ok: true });
       }
       if (b.action === "lus") {
         await db.from("messages").update({ lu: true }).in("project_id", ids).eq("lu", false).lte("id", Number(b.jusqua) || 0);
+        const { data: l } = await db.from("messages").select("id").in("project_id", ids).order("id", { ascending: false }).limit(100);
+        if (l?.length) await db.from("echanges").update({ lu: true }).in("message_id", l.map((m) => m.id)).eq("de", "client").eq("lu", false).lte("id", Number(b.echange) || 0);
         return json({ ok: true });
       }
       const { count } = await db.from("messages").select("id", { count: "exact", head: true }).in("project_id", ids).eq("lu", false).is("supprime_le", null);
-      if (b.compte) return json({ non_lus: count ?? 0 });
-      const { data } = await db.from("messages").select("id,project_id,type,champs,lu,created_at,confirme_le,supprime_le").in("project_id", ids).order("id", { ascending: false }).limit(100);
-      return json({ non_lus: count ?? 0, messages: (data ?? []).map((m) => ({ ...m, site: titres.get(m.project_id) })) });
+      const { count: rep } = await db.from("echanges").select("id,messages!inner(project_id,supprime_le)", { count: "exact", head: true }).in("messages.project_id", ids).is("messages.supprime_le", null).eq("de", "client").eq("lu", false);
+      const nonLus = (count ?? 0) + (rep ?? 0);
+      if (b.compte) return json({ non_lus: nonLus });
+      const { data } = await db.from("messages").select("id,project_id,type,champs,lu,created_at,confirme_le,supprime_le,suivi,projects(slug)").in("project_id", ids).order("id", { ascending: false }).limit(100);
+      const { data: e } = data?.length ? await db.from("echanges").select("id,message_id,de,texte,lu,created_at").in("message_id", data.map((m) => m.id)).order("id", { ascending: false }).limit(1000) : { data: [] };
+      // deno-lint-ignore no-explicit-any
+      return json({ non_lus: nonLus, messages: (data ?? []).map(({ projects, ...m }: any) => ({ ...m, slug: projects?.slug, site: titres.get(m.project_id), echanges: (e ?? []).filter((x) => x.message_id === m.id).reverse() })) });
     }
 
     // Ce que la personne peut encore faire (affiché dans l'appli)

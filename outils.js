@@ -24,7 +24,7 @@
     });
   }
 
-  window.outilsReels = function (base, slug, titre, info) {
+  window.outilsReels = function (base, slug, titre, info, suivi) {
     const K = "imagine_visiteur_" + slug;
     const post = async (f, corps) => {
       let r; try { r = await (await fetch(base + f, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ slug, ...corps }) })).json(); } catch (e) { r = { erreur: "Connexion impossible. Réessayez." }; }
@@ -41,8 +41,9 @@
     };
     return async (nom, a) => {
       if (nom === "envoyer") {
-        try { await post("publier", { action: "message", type: a.type, champs: a.champs }); } catch (e) { info("Non envoyé : " + e.message); throw e; }
-        info("✓ Bien transmis au propriétaire du site"); return { ok: true };
+        let r; try { r = await post("publier", { action: "message", type: a.type, champs: a.champs }); } catch (e) { info("Non envoyé : " + e.message); throw e; }
+        if (suivi && r.suivi) suivi(r.suivi);
+        info("✓ Bien transmis. La réponse arrivera dans « Mes messages », en bas."); return { ok: true };
       }
       if (nom === "moi") return lit(K, null) ? op("moi") : null;
       if (nom === "sortir") { const r = await op("sortir").catch(() => null); ecrit(K, null); qui = null; return r; }
