@@ -59,7 +59,13 @@ export default {
   async fetch(req, env) {
     if (req.method !== "POST" || req.headers.get("x-cle") !== env.CLE) return new Response(null, { status: 404 });
     try {
-      const { consigne, image, force } = await req.json();
+      const corps = await req.json();
+      if (corps.quoi === "paroles") {
+        const audio = Uint8Array.from(atob(corps.audio), (c) => c.charCodeAt(0));
+        const r = await env.AI.run("@cf/openai/whisper", { audio: [...audio] });
+        return Response.json({ texte: r.text || "", mots: (r.words || []).map((w) => ({ w: w.word, s: w.start, e: w.end })) });
+      }
+      const { consigne, image, force } = corps;
       let prompt = String(consigne || "").slice(0, 500);
       try { const t = await env.AI.run("@cf/meta/m2m100-1.2b", { text: prompt, source_lang: "french", target_lang: "english" }); if (t && t.translated_text) prompt = t.translated_text; } catch (e) {}
       const bytes = Uint8Array.from(atob(image), (c) => c.charCodeAt(0));
@@ -83,19 +89,27 @@ async function installerRetouche() {
   f.append("index.js", new Blob([SCRIPT_RETOUCHE], { type: "application/javascript+module" }), "index.js");
   await cf("PUT", base + "/scripts/melodie-retouche", f);
   await cf("POST", base + "/scripts/melodie-retouche/subdomain", { enabled: true });
-  const v = { adresse: `https://melodie-retouche.${sous}.workers.dev/`, cle };
+  const v = { adresse: `https://melodie-retouche.${sous}.workers.dev/`, cle, version: 2 };
   await db.from("reglages").upsert({ cle: "melodie_retouche", valeur: v }).throwOnError();
   return v;
 }
-async function retoucher(image: string, consigne: string, force: number) {
-  let { data: r } = await db.from("reglages").select("valeur").eq("cle", "melodie_retouche").maybeSingle();
-  const v = r?.valeur?.adresse ? r.valeur : await installerRetouche();
+async function programme() {
+  const { data: r } = await db.from("reglages").select("valeur").eq("cle", "melodie_retouche").maybeSingle();
+  return r?.valeur?.adresse && r.valeur.version >= 2 ? r.valeur : await installerRetouche();
+}
+async function appeler(corps: unknown) {
+  const v = await programme();
   let x: Response | null = null;
-  for (let essai = 0; essai < 3; essai++) {
-    x = await fetch(v.adresse, { method: "POST", headers: { "x-cle": v.cle, "content-type": "application/json" }, body: JSON.stringify({ image, consigne, force }), signal: AbortSignal.timeout(60000) });
-    if (x.status !== 404 || essai) break;
-    await new Promise((ok) => setTimeout(ok, 4000)); // programme tout juste installé
+  for (let essai = 0; essai < 5; essai++) {
+    try { x = await fetch(v.adresse, { method: "POST", headers: { "x-cle": v.cle, "content-type": "application/json" }, body: JSON.stringify(corps), signal: AbortSignal.timeout(90000) }); }
+    catch (e) { if (essai >= 4) throw e; x = null; }
+    if (x && (x.status !== 404 || essai >= 4)) break;
+    await new Promise((ok) => setTimeout(ok, 5000)); // programme tout juste installé
   }
+  return x!;
+}
+async function retoucher(image: string, consigne: string, force: number) {
+  const x = await appeler({ image, consigne, force });
   if (!x!.ok || !(x!.headers.get("content-type") ?? "").startsWith("image/")) throw new Error("Retouche " + x!.status + " " + (await x!.text()).slice(0, 200));
   return await x!.arrayBuffer();
 }
@@ -147,6 +161,15 @@ Deno.serve(async (req) => {
       if (error) throw error;
       await db.from("envois").insert({ ip_hash: "melodie", cible: "melodie:retouche" });
       return json({ url: pub(chemin) });
+    }
+    if (b.action === "paroles") {
+      const audio = String(b.audio ?? "").replace(/^data:audio\/\w+;base64,/, "");
+      if (audio.length < 2000 || audio.length > 6000000) return json({ erreur: "Extrait de musique trop long (2 minutes maximum)." }, 400);
+      if (!(await permis("melodie:paroles", 30))) return json({ erreur: "Limite de paroles automatiques atteinte pour aujourd'hui." }, 429);
+      const x = await appeler({ quoi: "paroles", audio });
+      if (!x.ok) throw new Error("Retouche paroles " + x.status + " " + (await x.text()).slice(0, 200));
+      await db.from("envois").insert({ ip_hash: "melodie", cible: "melodie:paroles" });
+      return json(await x.json());
     }
     return json({ erreur: "Action inconnue." }, 400);
   } catch (e) {
