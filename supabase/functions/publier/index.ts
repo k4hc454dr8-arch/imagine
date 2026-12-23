@@ -1,5 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { connexion, envoyer, pret, retrouver } from "./courriel.ts";
+import { connexion, envoyer, pourClient, pourPatron, pret, retrouver } from "./courriel.ts";
 
 // Mise en ligne des projets, comptes clients et signalements.
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
@@ -22,6 +22,45 @@ async function client(req: Request) {
   return data.user ?? null;
 }
 const UUID = /^[0-9a-f-]{36}$/i;
+
+const NOMS_TYPES: Record<string, string> = { contact: "Contact", reservation: "Réservation", commande: "Commande", devis: "Demande de devis", inscription: "Inscription" };
+const MOI = "https://k4hc454dr8-arch.github.io/imagine/";
+// Continue en arrière-plan : une panne d'e-mail ne bloque jamais une commande
+// deno-lint-ignore no-explicit-any
+const ensuite = (f: () => Promise<unknown>) => { const p = f().catch((e) => console.error("sonnette", (e as Error).message)); (globalThis as any).EdgeRuntime?.waitUntil?.(p); };
+async function quota(cible: string, max: number) {
+  const { count } = await db.from("envois").select("id", { count: "exact", head: true }).eq("cible", cible).gte("created_at", new Date(Date.now() - 86400000).toISOString());
+  if ((count ?? 0) >= max) return false;
+  await db.from("envois").insert({ ip_hash: "sonnette", cible }).throwOnError();
+  return true;
+}
+// Déjà un message non lu, signalé il y a moins de 2 h ? Alors pas de nouvel e-mail.
+async function dejaPrevenu(message: number, de: string, echange: number) {
+  const { count } = await db.from("echanges").select("id", { count: "exact", head: true }).eq("message_id", message).eq("de", de).eq("lu", false).lt("id", echange).gte("created_at", new Date(Date.now() - 7200000).toISOString());
+  return (count ?? 0) > 0;
+}
+const nomDe = (c: Record<string, string>) => (Object.entries(c ?? {}).find(([k, v]) => /^(pr[ée]nom|nom)/i.test(k) && v)?.[1] ?? "").slice(0, 60);
+async function sonnePatron(projet: string, type: string, champs: Record<string, string>, texte: string | null) {
+  if (!pret()) return;
+  const { data: p } = await db.from("projects").select("owner,title,publie_titre").eq("id", projet).maybeSingle();
+  if (!p?.owner) return;
+  const { data: c } = await db.from("clients").select("avertir").eq("user_id", p.owner).maybeSingle();
+  if (c?.avertir === false) return;
+  const { data: u } = await db.auth.admin.getUserById(p.owner);
+  if (!u.user?.email || !(await quota("patron:" + projet, 40))) return;
+  const m = pourPatron(NOMS_TYPES[type] ?? "Message", p.publie_titre || p.title || "votre site", nomDe(champs), texte === null ? champs : null, texte, MOI + "#messages");
+  await envoyer(u.user.email, m.sujet, m.html, m.text);
+}
+async function sonneClient(message: number, texte: string) {
+  if (!pret()) return;
+  const { data: m } = await db.from("messages").select("project_id,type,champs,suivi,projects(slug,title,publie_titre)").eq("id", message).maybeSingle();
+  const email = Object.values((m?.champs ?? {}) as Record<string, string>).map((x) => String(x).trim()).find((x) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x) && x.length <= 200);
+  if (!m || !email || !(await quota("client:" + m.project_id, 60))) return;
+  // deno-lint-ignore no-explicit-any
+  const p = m.projects as any, { data: d } = await db.from("domaines").select("domaine").eq("projet", m.project_id).eq("etat", "actif").maybeSingle();
+  const site = p?.publie_titre || p?.title || "Le site", c = pourClient(NOMS_TYPES[m.type] ?? "Message", site, texte, (d ? `https://${d.domaine}/` : `${MOI}s/?${p?.slug}`) + "#suivi=" + m.suivi);
+  await envoyer(email, c.sujet, c.html, c.text, site);
+}
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
@@ -97,6 +136,7 @@ Deno.serve(async (req) => {
       const type = ["contact", "reservation", "commande", "devis", "inscription"].includes(b.type) ? b.type : "message";
       const { data: neuf, error } = await db.from("messages").insert({ project_id: p.id, type, champs, ip_hash: h }).select("suivi").single();
       if (error) throw error;
+      ensuite(() => sonnePatron(p.id, type, champs, null));
       return json({ ok: true, suivi: neuf.suivi }); // clé secrète du client pour retrouver sa discussion
     }
 
@@ -136,7 +176,8 @@ Deno.serve(async (req) => {
         const texte = String(b.texte ?? "").trim().slice(0, 1000); if (!texte) return json({ erreur: "Écrivez un message." }, 400);
         const { count } = await db.from("echanges").select("id", { count: "exact", head: true }).eq("message_id", l[0].id).eq("de", "client").gte("created_at", new Date(Date.now() - 86400000).toISOString());
         if ((count ?? 0) >= 40) return json({ erreur: "Trop de messages aujourd'hui. Réessayez demain." }, 429);
-        await db.from("echanges").insert({ message_id: l[0].id, de: "client", texte }).throwOnError();
+        const { data: e } = await db.from("echanges").insert({ message_id: l[0].id, de: "client", texte }).select("id").single().throwOnError();
+        ensuite(async () => { if (!(await dejaPrevenu(l[0].id, "client", e!.id))) await sonnePatron(p.id, l[0].type, l[0].champs, texte); });
         await db.from("messages").update({ supprime_le: null }).eq("id", l[0].id).throwOnError();
         return json({ ok: true });
       }
@@ -153,6 +194,14 @@ Deno.serve(async (req) => {
       const { data, error } = await db.auth.admin.generateLink({ type: "magiclink", email: user.email });
       if (error) throw error;
       return json({ code: data.properties.email_otp });
+    }
+
+    // La cloche : recevoir ou non un e-mail à chaque demande
+    if (b.action === "cloche") {
+      if (!user) return json({ erreur: "Reconnectez-vous.", connexion: true }, 401);
+      if (typeof b.oui === "boolean") await db.from("clients").upsert({ user_id: user.id, avertir: b.oui }, { onConflict: "user_id" }).throwOnError();
+      const { data: c } = await db.from("clients").select("avertir").eq("user_id", user.id).maybeSingle();
+      return json({ oui: c?.avertir !== false, email: user.email });
     }
 
     // Le propriétaire lit, marque comme lus ou supprime ses messages
@@ -185,6 +234,7 @@ Deno.serve(async (req) => {
         const { count } = await db.from("echanges").select("id", { count: "exact", head: true }).eq("message_id", m.id).eq("de", "patron").gte("created_at", new Date(Date.now() - 86400000).toISOString());
         if ((count ?? 0) >= 100) return json({ erreur: "Trop de messages aujourd'hui dans cette discussion." }, 429);
         const { data: e } = await db.from("echanges").insert({ message_id: m.id, de: "patron", texte }).select("id,de,texte,lu,created_at").single().throwOnError();
+        if (b.sans_mail !== true) ensuite(async () => { if (!(await dejaPrevenu(m.id, "patron", e!.id))) await sonneClient(m.id, texte); });
         return json({ ok: true, echange: e });
       }
       if (b.action === "confirmer_message") {
