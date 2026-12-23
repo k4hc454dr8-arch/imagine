@@ -52,6 +52,54 @@ async function dessiner(prompt: string) {
   return await x.arrayBuffer();
 }
 
+
+// Retouche de photos par l'IA : petit programme Cloudflare (gratuit) qui traduit la consigne puis modifie l'image.
+const SCRIPT_RETOUCHE = `
+export default {
+  async fetch(req, env) {
+    if (req.method !== "POST" || req.headers.get("x-cle") !== env.CLE) return new Response(null, { status: 404 });
+    try {
+      const { consigne, image, force } = await req.json();
+      let prompt = String(consigne || "").slice(0, 500);
+      try { const t = await env.AI.run("@cf/meta/m2m100-1.2b", { text: prompt, source_lang: "french", target_lang: "english" }); if (t && t.translated_text) prompt = t.translated_text; } catch (e) {}
+      const bytes = Uint8Array.from(atob(image), (c) => c.charCodeAt(0));
+      const out = await env.AI.run("@cf/runwayml/stable-diffusion-v1-5-img2img", { prompt: prompt + ", high quality, detailed, cinematic", negative_prompt: "blurry, deformed, text, watermark", image: [...bytes], strength: Math.min(0.9, Math.max(0.3, Number(force) || 0.6)), num_steps: 20, guidance: 7.5 });
+      return new Response(out, { headers: { "content-type": "image/png" } });
+    } catch (e) { return Response.json({ erreur: String(e && e.message || e).slice(0, 300) }, { status: 502 }); }
+  },
+};
+`;
+async function cf(methode: string, chemin: string, corps?: unknown) {
+  const forme = corps instanceof FormData;
+  const r = await fetch("https://api.cloudflare.com/client/v4" + chemin, { method: methode, signal: AbortSignal.timeout(25000), headers: { Authorization: "Bearer " + (Deno.env.get("CLOUDFLARE_TOKEN") ?? "").trim(), ...(forme || !corps ? {} : { "Content-Type": "application/json" }) }, body: !corps ? undefined : forme ? corps as FormData : JSON.stringify(corps) });
+  const d = await r.json().catch(() => null);
+  if (!r.ok || !d?.success) throw new Error(`Cloudflare ${r.status} ${(d?.errors ?? []).map((e: { code: number; message: string }) => e.code + " " + e.message).join(" ; ")}`.slice(0, 300));
+  return d.result;
+}
+async function installerRetouche() {
+  const base = `/accounts/${(await cf("GET", "/accounts"))[0].id}/workers`, cle = crypto.randomUUID() + crypto.randomUUID(), sous = (await cf("GET", base + "/subdomain")).subdomain;
+  const f = new FormData();
+  f.append("metadata", new Blob([JSON.stringify({ main_module: "index.js", compatibility_date: "2026-10-01", bindings: [{ type: "ai", name: "AI" }, { type: "secret_text", name: "CLE", text: cle }] })], { type: "application/json" }));
+  f.append("index.js", new Blob([SCRIPT_RETOUCHE], { type: "application/javascript+module" }), "index.js");
+  await cf("PUT", base + "/scripts/melodie-retouche", f);
+  await cf("POST", base + "/scripts/melodie-retouche/subdomain", { enabled: true });
+  const v = { adresse: `https://melodie-retouche.${sous}.workers.dev/`, cle };
+  await db.from("reglages").upsert({ cle: "melodie_retouche", valeur: v }).throwOnError();
+  return v;
+}
+async function retoucher(image: string, consigne: string, force: number) {
+  let { data: r } = await db.from("reglages").select("valeur").eq("cle", "melodie_retouche").maybeSingle();
+  const v = r?.valeur?.adresse ? r.valeur : await installerRetouche();
+  let x: Response | null = null;
+  for (let essai = 0; essai < 3; essai++) {
+    x = await fetch(v.adresse, { method: "POST", headers: { "x-cle": v.cle, "content-type": "application/json" }, body: JSON.stringify({ image, consigne, force }), signal: AbortSignal.timeout(60000) });
+    if (x.status !== 404 || essai) break;
+    await new Promise((ok) => setTimeout(ok, 4000)); // programme tout juste installé
+  }
+  if (!x!.ok || !(x!.headers.get("content-type") ?? "").startsWith("image/")) throw new Error("Retouche " + x!.status + " " + (await x!.text()).slice(0, 200));
+  return await x!.arrayBuffer();
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
@@ -87,9 +135,22 @@ Deno.serve(async (req) => {
       return json({ url: adresse });
     }
 
+
+    if (b.action === "retouche") {
+      const image = String(b.image ?? "").replace(/^data:image\/\w+;base64,/, ""), consigne = String(b.consigne ?? "").trim().slice(0, 400);
+      if (consigne.length < 3) return json({ erreur: "Dites ce que l'IA doit changer sur la photo." }, 400);
+      if (image.length < 1000 || image.length > 1400000) return json({ erreur: "Photo illisible ou trop lourde." }, 400);
+      if (!(await permis("melodie:retouche", 40))) return json({ erreur: "Limite de retouches gratuites atteinte pour aujourd'hui. Réessayez demain." }, 429);
+      const png = await retoucher(image, consigne, Number(b.force) || 0.6);
+      const chemin = `melodie/retouche/${await hex(image.slice(0, 5000) + consigne + Date.now())}.png`;
+      const { error } = await db.storage.from("photos").upload(chemin, png, { contentType: "image/png", upsert: true, cacheControl: "31536000" });
+      if (error) throw error;
+      await db.from("envois").insert({ ip_hash: "melodie", cible: "melodie:retouche" });
+      return json({ url: pub(chemin) });
+    }
     return json({ erreur: "Action inconnue." }, 400);
   } catch (e) {
     console.error(e);
-    return json({ erreur: "Le service d'images ne répond pas, réessayez." }, 500);
+    return json({ erreur: /Retouche|Cloudflare/.test((e as Error).message) ? "La retouche IA ne répond pas, réessayez dans un moment." : "Le service d'images ne répond pas, réessayez." }, 500);
   }
 });
