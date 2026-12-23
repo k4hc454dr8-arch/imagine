@@ -337,10 +337,17 @@ async function lancer(body, onText, onDebut) {
   }
   throw new Error("La création prend trop de temps. Réessayez plus tard.");
 }
-async function voir(id) {
+async function voir(id, deja) {
   const r = await fetch(API, { method: "POST", headers: await entete(), body: JSON.stringify({ action: "voir", id, token: mine().find((x) => x.id === id)?.token }) });
   const j = await r.json();
   if (j.erreur) throw new Error(j.erreur);
+  // Photos demandées par l'IA à la banque d'images : posées avant d'afficher
+  if (!deja && (j.html || "").includes("banque://")) {
+    try {
+      const f = await (await fetch(BASE + "images", { method: "POST", headers: await entete(), body: JSON.stringify({ action: "poser", id, token: mine().find((x) => x.id === id)?.token }), signal: AbortSignal.timeout ? AbortSignal.timeout(45000) : undefined })).json();
+      if (f.change) return voir(id, true);
+    } catch {}
+  }
   return j;
 }
 
