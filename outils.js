@@ -43,7 +43,7 @@
       if (nom === "envoyer") {
         let r; try { r = await post("publier", { action: "message", type: a.type, champs: a.champs }); } catch (e) { info("Non envoyé : " + e.message); throw e; }
         if (suivi && r.suivi) suivi(r.suivi);
-        info("✓ Bien transmis. La réponse arrivera dans « Mes messages », en bas."); return { ok: true };
+        info("✓ Bien transmis. La réponse arrivera dans « Mes commandes », en bas."); return { ok: true };
       }
       if (nom === "moi") return lit(K, null) ? op("moi") : null;
       if (nom === "sortir") { const r = await op("sortir").catch(() => null); ecrit(K, null); qui = null; return r; }

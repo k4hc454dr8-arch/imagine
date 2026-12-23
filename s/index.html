@@ -16,7 +16,7 @@ footer a,footer button{color:#6b5847;background:none;border:0;font:inherit;paddi
 dialog{border:0;border-radius:20px;padding:22px;width:min(92vw,400px);color:inherit}dialog::backdrop{background:rgba(30,20,10,.5)}
 h2{margin:0 0 8px;font-size:20px}textarea{width:100%;font:inherit;padding:12px;border:1px solid #cdbda9;border-radius:12px}
 .b{display:flex;gap:10px;justify-content:flex-end;margin-top:14px}.b button{font:inherit;padding:10px 16px;border-radius:12px;border:1px solid #cdbda9;background:#fff;color:inherit;min-height:44px}.b .ok{background:#b5451b;border-color:#b5451b;color:#fff}
-#mes{color:#8f3212;font-weight:700}#nb{display:inline-block;min-width:20px;margin-left:6px;padding:0 6px;border-radius:10px;background:#c0392b;color:#fff;font-style:normal;font-size:12px;line-height:20px;text-align:center}#nb[hidden]{display:none}
+footer #mes{background:#b5451b;color:#fff;font-weight:700;padding:6px 14px;margin:6px 0;border-radius:18px;white-space:nowrap}footer{font-size:12px!important}#dmr{display:grid;gap:10px}#dmr[hidden],.pt[hidden]{display:none}#dmr input{height:48px;padding:0 12px;border:1px solid #cdbda9;border-radius:12px;font-size:16px}#dmr .ok{min-height:48px;border:0;border-radius:12px;background:#b5451b;color:#fff;font:600 15px system-ui}#dmo{margin:0;font-size:14px}#dmo:empty{display:none}#nb{display:inline-block;min-width:20px;margin-left:6px;padding:0 6px;border-radius:10px;background:#c0392b;color:#fff;font-style:normal;font-size:12px;line-height:20px;text-align:center}#nb[hidden]{display:none}
 #dm{padding:16px;width:min(94vw,460px)}#dm[open]{display:flex;flex-direction:column;gap:10px;height:min(82dvh,640px)}#dm header{display:flex;justify-content:space-between;align-items:center}#dm h2{margin:0}#dmx{width:44px;height:44px;border:0;background:#f3e6d6;border-radius:22px;font-size:16px;color:inherit}
 #dml{display:flex;gap:8px;overflow-x:auto;padding-bottom:2px}#dml[hidden]{display:none}#dml button{flex:none;min-height:40px;padding:0 14px;border:1px solid #cdbda9;border-radius:20px;background:#fff;color:inherit;font:600 14px system-ui}#dml [aria-current]{background:#ffe0b8;border-color:#e0a35a}
 #dmc{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:8px;min-height:0}#dmc p{margin:0;max-width:84%;padding:9px 13px;border-radius:16px;white-space:pre-line;overflow-wrap:anywhere}#dmc .patron{background:#f3e6d6;align-self:flex-start}#dmc .client{background:#b5451b;color:#fff;align-self:flex-end}#dmc .rec{max-width:100%;font-size:14px;background:#fff8ee;border:1px solid #efcfa6}#dmc .conf{align-self:center;background:#e2f3e8;color:#17623a;font-weight:700;font-size:14px}#dmc small{display:block;font-size:11px;opacity:.75}
@@ -27,11 +27,11 @@ h2{margin:0 0 8px;font-size:20px}textarea{width:100%;font:inherit;padding:12px;b
 <p id="msg" role="status">Chargement…</p>
 <iframe id="f" hidden title="Site"></iframe>
 <p id="info" role="status" hidden></p>
-<footer><a href="../">Créé avec Imagine</a><button type="button" id="mes" hidden>💬 Mes messages<i id="nb" hidden></i></button><button type="button" id="sig" hidden>Signaler</button></footer>
+<footer><a href="../">Créé avec Imagine</a><button type="button" id="mes" hidden>💬 Mes commandes<i id="nb" hidden></i></button><button type="button" id="sig" hidden>Signaler</button></footer>
 <dialog id="d"><form method="dialog"><h2>Signaler ce site</h2><label for="m">Quel est le problème ? (arnaque, contenu illégal, copie…)</label><textarea id="m" rows="4" maxlength="1000"></textarea><p id="r" role="status"></p><div class="b"><button value="non">Fermer</button><button type="button" class="ok" id="env">Envoyer</button></div></form></dialog>
-<dialog id="dm" aria-labelledby="dmt"><header><h2 id="dmt">Mes messages</h2><button type="button" id="dmx" aria-label="Fermer">✕</button></header><nav id="dml" hidden></nav><div id="dmc"></div><form id="dmf"><textarea id="dmi" rows="1" maxlength="1000" placeholder="Votre message" aria-label="Votre message"></textarea><button class="ok">Envoyer</button></form><p id="dme" role="alert"></p><p class="pt">Discussion gardée sur ce téléphone. <button type="button" id="dmk">Copier mon lien privé</button></p></dialog>
+<dialog id="dm" aria-labelledby="dmt"><header><h2 id="dmt">Mes commandes et messages</h2><button type="button" id="dmx" aria-label="Fermer">✕</button></header><nav id="dml" hidden></nav><div id="dmc"></div><form id="dmf"><textarea id="dmi" rows="1" maxlength="1000" placeholder="Votre message" aria-label="Votre message"></textarea><button class="ok">Envoyer</button></form><p id="dme" role="alert"></p><form id="dmr" hidden><p style="margin:0">Vous avez déjà commandé ou écrit ici ? Indiquez l'<b>e-mail</b> donné à ce moment-là : vous recevrez le lien de votre discussion.</p><input id="dmm" type="email" autocomplete="email" placeholder="vous@exemple.fr" aria-label="Votre e-mail"><button class="ok">Retrouver mes commandes</button><p id="dmo" role="status"></p></form><p class="pt" id="dmp">Discussion gardée sur ce téléphone. <button type="button" id="dmk">Copier mon lien privé</button></p></dialog>
 <script src="../cadre.js?v=6"></script>
-<script src="../outils.js?v=7"></script>
+<script src="../outils.js?v=8"></script>
 <script>
 const BASE = "https://ojvtvkfuhqxzgktinoli.supabase.co/functions/v1/", API = BASE + "publier";
 const $ = (i) => document.getElementById(i);
@@ -41,7 +41,7 @@ const info = (t) => { $("info").textContent = t; $("info").hidden = false; clear
 const appel = (b) => fetch(API, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }).then((r) => r.json());
 (slug ? appel({ action: "site", slug }) : Promise.resolve({ erreur: "Adresse incomplète." })).then((j) => {
   if (j.erreur) { $("msg").textContent = j.erreur; return; }
-  document.title = j.titre || "Site"; $("f").title = document.title;
+  $("mes").hidden = false; document.title = j.titre || "Site"; $("f").title = document.title;
   $("msg").remove(); $("f").hidden = false; $("sig").hidden = false;
   afficherSite($("f"), j.html, "site_" + slug, outilsReels(BASE, slug, j.titre, info, garder)); suivre();
 }).catch(() => { $("msg").textContent = "Impossible de charger le site. Vérifiez votre connexion."; });
@@ -55,8 +55,8 @@ if (lien) { garder(lien, true); history.replaceState(null, "", location.pathname
 const NOMS = { contact: "Contact", reservation: "Réservation", commande: "Commande", devis: "Devis", inscription: "Inscription" }, le = (d) => new Date(d).toLocaleString("fr-FR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 let dernier = "";
 function dessine(force) {
-  const m = dem.find((x) => x.suivi === actif) || dem[0]; if (!m) { $("dmc").innerHTML = "<p class='rec'>Aucune discussion pour l'instant.</p>"; $("dmf").hidden = true; return; }
-  actif = m.suivi; $("dmf").hidden = false; const e = JSON.stringify([m, dem.length]); if (!force && e === dernier) return; dernier = e;
+  const m = dem.find((x) => x.suivi === actif) || dem[0]; if (!m) { $("dmc").innerHTML = "<p class='rec'>Aucune commande sur ce téléphone pour l'instant. Dès que vous en passez une, elle s'affiche ici avec la réponse.</p>"; $("dmf").hidden = true; $("dml").hidden = true; $("dmp").hidden = true; $("dmr").hidden = false; dernier = ""; return; }
+  actif = m.suivi; $("dmf").hidden = false; $("dmp").hidden = false; $("dmr").hidden = true; const e = JSON.stringify([m, dem.length]); if (!force && e === dernier) return; dernier = e;
   $("dml").hidden = dem.length < 2; $("dml").innerHTML = dem.map((x) => `<button type="button" data-s="${x.suivi}" ${x === m ? 'aria-current="true"' : ""}>${NOMS[x.type] || "Message"} · ${le(x.created_at)}</button>`).join("");
   $("dmc").innerHTML = `<p class="rec"><b>${NOMS[m.type] || "Message"} du ${le(m.created_at)}</b>\n${Object.entries(m.champs).map(([k, v]) => net(k) + " : " + net(v)).join("\n")}</p>` + (m.confirme_le ? '<p class="conf">✓ Confirmée par le propriétaire</p>' : "") + m.echanges.map((x) => `<p class="${x.de}">${net(x.texte)}<small>${le(x.created_at)}</small></p>`).join("") + (m.echanges.length || m.confirme_le ? "" : "<p class='patron'>Votre demande est bien arrivée. La réponse s'affichera ici.</p>");
   $("dmc").scrollTop = $("dmc").scrollHeight;
@@ -65,7 +65,7 @@ async function suivre() {
   if (!cles.length || attend) return; attend = true; $("mes").hidden = false;
   try {
     const o = $("dm").open, j = await appel({ action: "suivi", slug, jetons: cles, vu: o }); if (j.erreur) return;
-    dem = j.demandes; const n = o ? 0 : dem.reduce((a, m) => a + m.echanges.filter((x) => x.de === "patron" && !x.lu).length, 0); $("nb").hidden = !n; $("nb").textContent = n; if (o) dessine();
+    dem = j.demandes; const n = o ? 0 : dem.reduce((a, m) => a + m.echanges.filter((x) => x.de === "patron" && !x.lu).length, 0); if (n > (+$("nb").textContent || 0)) info("💬 Vous avez une réponse. Touchez « Mes commandes »."); $("nb").hidden = !n; $("nb").textContent = n || ""; if (o) dessine();
   } catch (e) {} finally { attend = false; }
 }
 async function ouvrir() { $("dme").textContent = ""; $("dm").showModal(); $("dmc").innerHTML = "<p class='rec'>Chargement…</p>"; dernier = ""; attend = false; await suivre(); dessine(true); }
@@ -75,6 +75,11 @@ $("dmf").onsubmit = async (e) => {
   e.preventDefault(); const t = $("dmi").value.trim(), b = e.target.querySelector("button"); if (!t || b.disabled) return; b.disabled = true; $("dme").textContent = "";
   const j = await appel({ action: "suivi_ecrire", slug, jeton: actif, texte: t }).catch(() => ({ erreur: "Connexion impossible, réessayez." })); b.disabled = false;
   if (j.erreur) { $("dme").textContent = j.erreur; return; } $("dmi").value = ""; attend = false; await suivre();
+};
+$("dmr").onsubmit = async (e) => {
+  e.preventDefault(); const b = e.target.querySelector("button"); b.disabled = true; $("dmo").textContent = "Un instant…";
+  const j = await appel({ action: "suivi_retrouver", slug, email: $("dmm").value }).catch(() => ({ erreur: "Connexion impossible, réessayez." })); b.disabled = false;
+  $("dmo").textContent = j.erreur || "Si une commande a été passée avec cette adresse, l'e-mail est parti. Regardez aussi dans les indésirables.";
 };
 $("dmk").onclick = async () => { try { await navigator.clipboard.writeText((window.IMAGINE_SLUG ? location.origin + "/" : location.href.split("#")[0]) + "#suivi=" + actif); $("dmk").textContent = "Lien copié ✓"; } catch (e) {} };
 setInterval(() => { if (!document.hidden && cles.length) suivre(); }, 20000);

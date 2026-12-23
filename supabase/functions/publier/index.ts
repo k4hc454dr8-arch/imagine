@@ -1,5 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { connexion, envoyer, pret } from "./courriel.ts";
+import { connexion, envoyer, pret, retrouver } from "./courriel.ts";
 
 // Mise en ligne des projets, comptes clients et signalements.
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
@@ -98,6 +98,30 @@ Deno.serve(async (req) => {
       const { data: neuf, error } = await db.from("messages").insert({ project_id: p.id, type, champs, ip_hash: h }).select("suivi").single();
       if (error) throw error;
       return json({ ok: true, suivi: neuf.suivi }); // clé secrète du client pour retrouver sa discussion
+    }
+
+    // Le client a changé de téléphone ou vidé son navigateur : on lui renvoie ses liens privés par e-mail.
+    // Même réponse que l'adresse soit connue ou non, pour ne rien révéler.
+    if (b.action === "suivi_retrouver") {
+      const email = String(b.email ?? "").trim().toLowerCase(), h = await ipHash(req), heure = new Date(Date.now() - 3600000).toISOString();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 200) return json({ erreur: "Écrivez une adresse e-mail valide." }, 400);
+      const { data: p } = await db.from("projects").select("id,slug,title,publie_titre,suspendu,publie_html,actif_jusqua").eq("slug", String(b.slug || "")).maybeSingle();
+      if (!p?.publie_html || p.suspendu || !(Date.parse(p.actif_jusqua) > Date.now())) return json({ erreur: "Ce site n'est plus en ligne." }, 404);
+      if (!pret()) return json({ erreur: "Ce service n'est pas disponible pour le moment." }, 503);
+      const { count: a } = await db.from("envois").select("id", { count: "exact", head: true }).eq("cible", "suivi:" + email).gte("created_at", heure);
+      const { count: c } = await db.from("envois").select("id", { count: "exact", head: true }).eq("ip_hash", h).gte("created_at", heure);
+      if ((a ?? 0) >= 3 || (c ?? 0) >= 15) return json({ erreur: "Trop de demandes. Réessayez dans une heure." }, 429);
+      await db.from("envois").insert({ ip_hash: h, cible: "suivi:" + email }).throwOnError();
+      const { data: l } = await db.from("messages").select("suivi,type,champs,created_at").eq("project_id", p.id).order("id", { ascending: false }).limit(1000);
+      const miens = (l ?? []).filter((m) => Object.values(m.champs ?? {}).some((x) => typeof x === "string" && x.trim().toLowerCase() === email)).slice(0, 5);
+      if (miens.length) {
+        const { data: d } = await db.from("domaines").select("domaine").eq("projet", p.id).eq("etat", "actif").maybeSingle();
+        const base = d ? `https://${d.domaine}/` : `https://k4hc454dr8-arch.github.io/imagine/s/?${p.slug}`;
+        const NOMS: Record<string, string> = { contact: "Contact", reservation: "Réservation", commande: "Commande", devis: "Devis", inscription: "Inscription" };
+        const m = retrouver(p.publie_titre || p.title || "ce site", miens.map((x) => ({ quoi: NOMS[x.type] ?? "Message", quand: new Date(x.created_at).toLocaleDateString("fr-FR", { day: "numeric", month: "long", timeZone: "Europe/Paris" }), lien: `${base}#suivi=${x.suivi}` })));
+        await envoyer(email, m.sujet, m.html, m.text);
+      }
+      return json({ ok: true });
     }
 
     // Le client suit sa demande et discute avec le propriétaire, grâce à sa clé secrète

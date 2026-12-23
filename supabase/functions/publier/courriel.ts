@@ -14,3 +14,10 @@ export function connexion(code: string, lien: string) {
     text: `Votre code de connexion Imagine : ${code}\n\nOu ouvrez ce lien : ${lien}\n\nUtilisable une seule fois. Ne donnez ce code à personne.`,
   };
 }
+export function retrouver(site: string, l: { quoi: string; quand: string; lien: string }[]) {
+  return {
+    sujet: `Vos demandes chez ${site}`,
+    html: cadre("Vos messages", `<p>Voici vos demandes envoyées à <b>${net(site)}</b>. Touchez celle que vous voulez ouvrir :</p>${l.map((x) => `<p style="margin:12px 0"><a href="${net(x.lien)}" style="display:block;background:#b5451b;color:#ffffff;padding:14px 18px;border-radius:12px;text-decoration:none;font-weight:bold">${net(x.quoi)} du ${net(x.quand)}</a></p>`).join("")}<p style="font-size:13px;color:#6b5847">Ces liens sont privés : ils ouvrent vos discussions. Si vous n'avez rien demandé, ignorez cet e-mail.</p>`),
+    text: `Vos demandes chez ${site} :\n\n${l.map((x) => `${x.quoi} du ${x.quand} : ${x.lien}`).join("\n")}\n\nCes liens sont privés.`,
+  };
+}
