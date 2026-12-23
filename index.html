@@ -106,6 +106,8 @@ nav.bar button[aria-current=page]{font-weight:700;color:var(--accentText)}
 .mailok ol{margin:0;padding:0;list-style:none;counter-reset:n;display:flex;flex-direction:column;gap:12px;text-align:left;font-size:15px;align-self:stretch}.mailok li{counter-increment:n;display:block;position:relative;padding:4px 0 4px 40px}.mailok li::before{content:counter(n);position:absolute;left:0;top:0;width:28px;height:28px;border-radius:14px;text-align:center;line-height:28px;font-size:13px;font-weight:700;color:#3a1c00;background:radial-gradient(circle at 32% 26%,#fff3c4,var(--or) 45%,var(--or2))}
 .mailok .go{align-self:stretch;text-decoration:none}.mailok .err{align-self:stretch}.env{width:92px;height:92px;border-radius:28px;display:flex;align-items:center;justify-content:center;color:#3a1c00;background:radial-gradient(circle at 32% 24%,#fff3c4,var(--or) 48%,var(--or2));box-shadow:inset 0 -5px 8px rgba(120,50,0,.28),0 6px 0 var(--or2),0 16px 24px var(--ombre);animation:flotte 2.4s ease-in-out infinite alternate}
 .link:disabled{color:var(--muted);cursor:default}
+.auto{margin:0;font-size:13px;font-weight:600;color:var(--muted);position:relative;padding-bottom:9px}.auto::after{content:"";position:absolute;left:0;bottom:0;height:4px;width:0;border-radius:2px;background:linear-gradient(90deg,var(--or),var(--haut))}.auto.part{color:var(--accentText)}.auto.part::after{width:100%;transition:width 2s linear}
+.libre{display:flex;gap:8px;align-items:center}.libre .champ{min-width:0}.cours{margin:18px 20px 0;width:calc(100% - 40px);border-color:var(--accent)}.cours span{min-width:0}.cours small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .quest{border:1px solid var(--border)}.quest b{font-size:16px;line-height:1.35}.chip[aria-pressed=false]{opacity:1}
 .msg summary{min-height:40px;display:flex;align-items:center;gap:6px;cursor:pointer;font-size:14px}.pub{border-top:1px solid var(--border);padding:10px 0;display:flex;flex-direction:column;gap:8px}.pub p,.foot .pub p{margin:0;font-size:14px;text-align:left;color:var(--text);overflow-wrap:anywhere}
 .toast{position:fixed;left:16px;right:16px;bottom:calc(92px + env(safe-area-inset-bottom));z-index:30;margin:0 auto;max-width:420px;padding:12px 16px;border-radius:14px;background:var(--text);color:var(--bg);text-align:center;font-size:14px}
@@ -340,8 +342,10 @@ let kind = "site";
 let brouillon = store.get("imagine_brouillon", "");
 function setNav(n) { document.querySelectorAll("nav.bar button").forEach((b) => b.dataset.go === n ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current")); }
 
+const enRoute = () => { const c = store.get("imagine_encours", null); return c && Date.now() - c.date < 3600000 ? c : null; };
 function ecranCreer(msg) {
   setNav("creer");
+  const cours = msg ? null : enRoute();
   $("#view").innerHTML = `
   <div class="hero">
     <svg class="volume" viewBox="0 0 158 118" aria-hidden="true"><defs>
@@ -355,9 +359,10 @@ function ecranCreer(msg) {
     <p class="lead">Applis, sites, et bientôt musique et clips. Sans rien connaître à la technique.</p>
     <p class="offre" id="offre">${connecte() ? "" : "Votre première création est offerte"}</p>
   </div>
+  ${cours ? `<button type="button" class="item cours" id="cours"><span><b>${cours.modif ? "Changement" : "Création"} en cours…</b><small>${esc((cours.modif ? cours.modif.title : cours.idee) || "").slice(0, 70)}</small></span>${IC.arrow}</button>` : ""}
   <div class="card">
     <label for="idee" class="lab">Écrivez ou dictez votre projet</label>
-    <textarea id="idee" rows="4" placeholder="Un site pour mon groupe de rap avec nos dates de concert et une boutique de t-shirts…">${esc(brouillon)}</textarea>
+    <textarea id="idee" rows="4" placeholder="Un site pour mon groupe de rap avec nos dates de concert et une boutique de t-shirts…">${esc(cours && !cours.modif && cours.idee.startsWith(brouillon) ? "" : brouillon)}</textarea>
     <p class="listen hidden" id="etat" role="status"></p>
     <p class="err ${msg ? "" : "hidden"}" id="errbox" role="alert">${esc(msg || "")}</p>
     <div class="chips" role="group" aria-label="Type de projet">
@@ -381,6 +386,7 @@ function ecranCreer(msg) {
     <div class="deux"><div class="card"><b>Offert</b><span>La baguette magique (le rond doré), une création complète avec son aperçu, et 2 changements.</span></div>
     <div class="card fort"><b>${euros(TARIF.mise_en_ligne)}</b><span>Votre projet en ligne, messages reçus, 30 changements par mois. Puis ${euros(TARIF.mois)} par mois, après ${TARIF.jours_inclus} jours inclus. Arrêt quand vous voulez.</span></div></div></div>`;
   if (connecte()) publier({ action: "droits" }).then((d) => { const o = $("#offre"); if (!o) return; o.textContent = d.admin ? "Compte administrateur : créations illimitées" : d.creations > 0 ? `${d.creations} création${d.creations > 1 ? "s" : ""} disponible${d.creations > 1 ? "s" : ""}` : "Création offerte utilisée"; }).catch(() => {});
+  if (cours) $("#cours").onclick = () => ecranConstruction(cours.idee, cours.modif, cours);
   const ta = $("#idee"), etat = $("#etat");
   ta.oninput = () => { brouillon = ta.value; store.set("imagine_brouillon", brouillon); };
   document.querySelectorAll(".chip[data-k]").forEach((c) => c.onclick = () => {
@@ -420,10 +426,10 @@ function ecranBaguette(erreur) {
   ${f ? `<div class="card"><label class="lab" for="proj">${esc(f.titre || "Votre projet")}</label><textarea id="proj" rows="9" maxlength="3500">${esc(f.projet)}</textarea></div>
   <div class="foot"><button class="go" id="cree" type="button">Lancer la création ${IC.arrow}</button><button class="link" id="affine" type="button">Continuer la discussion</button></div>`
   : q ? `<div class="card" role="group" aria-labelledby="quest"><div class="chips grand">${q.choix.map((c) => `<button type="button" class="chip" aria-pressed="false">${esc(c)}</button>`).join("")}</div>
-  <input class="champ" id="libre" maxlength="300" placeholder="Ou écrivez votre réponse" aria-label="Votre réponse">
-  <p class="err ${erreur ? "" : "hidden"}" id="errbox" role="alert">${esc(erreur || "")}</p>
-  <button class="go" id="suite" type="button">Continuer ${IC.arrow}</button></div>
-  ${magie.fil.length >= 2 ? '<div class="foot"><button class="link" id="finir" type="button">J\'ai assez répondu, proposez mon projet</button></div>' : ""}` : ""}`;
+  <p class="auto" id="auto" role="status">${q.plusieurs ? "Touchez une ou plusieurs réponses : ça part tout seul." : "Touchez votre réponse : ça part tout seul."}</p>
+  <div class="libre"><input class="champ" id="libre" maxlength="300" placeholder="Ou écrivez votre réponse" aria-label="Votre réponse" enterkeyhint="send"><button class="send hidden" id="suite" type="button" aria-label="Envoyer ma réponse">${IC.up || IC.arrow}</button></div>
+  <p class="err ${erreur ? "" : "hidden"}" id="errbox" role="alert">${esc(erreur || "")}</p></div>
+  ${magie.fil.length ? `<div class="foot">${magie.fil.length >= 2 ? '<button class="link" id="finir" type="button">J\'ai assez répondu, proposez mon projet</button>' : ""}${magie.fil.at(-1).q ? '<button class="link" id="corrige" type="button">Changer ma dernière réponse</button>' : ""}</div>` : ""}` : ""}`;
   $("#back").onclick = () => (location.hash = "");
   if ($("#zero")) $("#zero").onclick = () => { magie = { fil: [], q: DEPART }; gardeMagie(); ecranBaguette(); scrollTo(0, 0); };
   if (f) {
@@ -432,19 +438,28 @@ function ecranBaguette(erreur) {
     $("#affine").onclick = () => { magie.fin = null; magie.q = { mot: "", question: "Qu'est-ce que vous aimeriez changer ou ajouter ?", choix: ["Ajouter une fonction", "Changer le style", "Viser d'autres personnes", "Faire plus simple"], plusieurs: true }; gardeMagie(); ecranBaguette(); };
     return;
   }
+  // La réponse touchée part toute seule ; s'il peut y en avoir plusieurs, on laisse 2 secondes pour en ajouter
+  let depart = null, parti = false;
+  const annule = () => { clearTimeout(depart); depart = null; $("#auto")?.classList.remove("part"); };
   document.querySelectorAll(".chips.grand .chip").forEach((c) => c.onclick = () => {
-    const p = c.getAttribute("aria-pressed") !== "true";
-    if (!q.plusieurs) document.querySelectorAll(".chips.grand .chip").forEach((x) => x.setAttribute("aria-pressed", "false"));
-    c.setAttribute("aria-pressed", p);
+    if (parti) return;
+    c.setAttribute("aria-pressed", c.getAttribute("aria-pressed") !== "true");
+    annule();
+    if (!document.querySelector('.chips.grand .chip[aria-pressed="true"]')) return;
+    if (!q.plusieurs) { depart = setTimeout(() => avance(false), 180); return; }
+    const a = $("#auto"); a.textContent = "Envoi… touchez une autre réponse pour l'ajouter."; void a.offsetWidth; a.classList.add("part");
+    depart = setTimeout(() => avance(false), 2000);
   });
   const avance = async (finir) => {
+    annule(); if (parti || v !== tour) return;
     const rep = [...[...document.querySelectorAll('.chips.grand .chip[aria-pressed="true"]')].map((x) => x.textContent), $("#libre").value.trim()].filter(Boolean).join(", ");
     if (!rep && !finir) { const e = $("#errbox"); e.textContent = "Touchez au moins une réponse, ou écrivez la vôtre."; e.classList.remove("hidden"); return; }
-    const avant = JSON.parse(JSON.stringify(magie)), fil = rep ? [...magie.fil, { question: q.question, reponse: rep }] : magie.fil;
+    parti = true;
+    const avant = JSON.parse(JSON.stringify(magie)), fil = rep ? [...magie.fil, { question: q.question, reponse: rep, q }] : magie.fil;
     document.querySelector(".fil").insertAdjacentHTML("beforeend", (rep ? `<div class="bul moi">${esc(rep)}</div>` : "") + '<div class="bul ia pense" role="status">Je réfléchis…</div>');
     document.querySelectorAll("#view .card, #view .foot").forEach((x) => x.remove());
     $(".pense").scrollIntoView({ block: "center", behavior: "smooth" });
-    let d; try { d = await appelIA({ action: "baguette", fil, finir }, 45000); } catch { d = { erreur: "Connexion coupée. Réessayez." }; }
+    let d; try { d = await appelIA({ action: "baguette", fil: fil.map((x) => ({ question: x.question, reponse: x.reponse })), finir }, 45000); } catch { d = { erreur: "Connexion coupée. Réessayez." }; }
     if (v !== tour) return;
     if (d.connexion) { magie = avant; gardeMagie(); return ecranConnexion("baguette"); }
     if (d.erreur) { magie = avant; if (d.payer) ecranOffre(d.erreur); else ecranBaguette(d.erreur); return; }
@@ -454,6 +469,9 @@ function ecranBaguette(erreur) {
   };
   $("#suite").onclick = () => avance(false);
   $("#libre").onkeydown = (e) => { if (e.key === "Enter") avance(false); };
+  $("#libre").onfocus = annule;
+  $("#libre").oninput = () => { annule(); $("#suite").classList.toggle("hidden", !$("#libre").value.trim()); };
+  if ($("#corrige")) $("#corrige").onclick = () => { annule(); const d = magie.fil.at(-1); magie = { fil: magie.fil.slice(0, -1), q: d.q }; gardeMagie(); ecranBaguette(); $("#quest").scrollIntoView({ block: "center", behavior: "smooth" }); };
   if ($("#finir")) $("#finir").onclick = () => avance(true);
 }
 
@@ -528,7 +546,7 @@ function ecranConstruction(idee, modif, reprise) {
       store.set("imagine_encours", null);
       // Contrôle automatique : on essaie le site comme un visiteur, et l'IA corrige ce qui casse (2 fois au plus)
       n = 2e9; maj();
-      for (let essai = 0; essai < 3 && moi === tour; essai++) {
+      for (let essai = 0; essai < 3 && (moi === tour || !$("#pct")); essai++) {
         soucis = await controler(p.html);
         if (!soucis.length || essai === 2) break;
         if ($("#reste")) $("#reste").textContent = "Un détail à corriger, je m'en occupe…";
@@ -537,7 +555,7 @@ function ecranConstruction(idee, modif, reprise) {
       if (soucis.length) avertir[fin.id] = soucis;
       saveMine({ id: fin.id, token: fin.token, title: p.title || "Mon projet", kind: p.kind, date: Date.now() });
       if (!modif) { brouillon = ""; store.set("imagine_brouillon", ""); }
-      if (moi !== tour) return;
+      if (moi !== tour) { if (!$("#pct") && location.hash !== "#p/" + fin.id) { $("#cours")?.remove(); toast("« " + (p.title || "Votre projet") + " » est prêt dans Mes projets."); } return; }
       if (location.hash === "#p/" + fin.id) ecranApercu(fin.id); else location.hash = "#p/" + fin.id;
     })
     .catch((e) => { if (e.final) store.set("imagine_encours", null); if (moi !== tour) return; modif && e.connexion ? ecranConnexion("p/" + modif.id) : modif ? ecranApercu(modif.id, e.message) : e.connexion ? ecranConnexion("creer") : e.payer ? ecranOffre(e.message) : ecranCreer(e.message); });
