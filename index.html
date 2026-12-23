@@ -118,9 +118,9 @@ nav.bar button[aria-current=page]{font-weight:700;color:var(--accentText)}
 :root{--ciel1:rgba(255,255,255,.62);--ciel2:rgba(214,238,255,.62);--cielb:rgba(140,198,240,.65);--moi1:#e3f3ff;--moi2:#c9e7fd;--moit:#12374f;--iab:rgba(255,255,255,.82)}
 [data-theme=sombre]{--ciel1:rgba(120,180,255,.07);--ciel2:rgba(90,160,255,.13);--cielb:rgba(130,190,255,.30);--moi1:rgba(120,190,255,.28);--moi2:rgba(90,165,250,.24);--moit:#eaf5ff;--iab:rgba(255,255,255,.07)}
 .card.disc{background:linear-gradient(170deg,var(--ciel1),var(--ciel2));border:1px solid var(--cielb);border-radius:28px 28px 28px 8px;box-shadow:0 8px 24px rgba(80,150,205,.14);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
-.card.disc .bul,.msg .fil2 .bul{border:1px solid var(--cielb);box-shadow:0 2px 6px rgba(80,150,205,.12);border-radius:20px}
-.card.disc .bul.moi,.msg .fil2 .bul.moi{background:linear-gradient(180deg,var(--moi1),var(--moi2));color:var(--moit);text-shadow:none;border-bottom-right-radius:5px}
-.card.disc .bul.ia,.msg .fil2 .bul.ia{background:var(--iab);border-bottom-left-radius:5px}
+.fil .bul,.card.disc .bul,.msg .fil2 .bul{border:1px solid var(--cielb);box-shadow:0 2px 6px rgba(80,150,205,.12);border-radius:20px}
+.fil .bul.moi,.card.disc .bul.moi,.msg .fil2 .bul.moi{background:linear-gradient(180deg,var(--moi1),var(--moi2));color:var(--moit);text-shadow:none;border-bottom-right-radius:5px}
+.fil .bul.ia,.card.disc .bul.ia,.msg .fil2 .bul.ia{background:var(--iab);border-bottom-left-radius:5px}
 .card.disc button.chip,.card.disc button.mic,.card.disc button.send,.msg .ecrire button.go{background:var(--iab);border:1px solid var(--cielb);box-shadow:0 2px 6px rgba(80,150,205,.14);color:var(--text);text-shadow:none}
 .card.disc button.send,.msg .ecrire button.go{background:linear-gradient(180deg,var(--moi1),var(--moi2));color:var(--moit)}
 .card.disc .champ,.msg .ecrire .champ{background:var(--iab);border-color:var(--cielb);border-radius:20px}
@@ -585,20 +585,22 @@ const ETAPES = [
 const avertir = {}; // problèmes que l'IA n'a pas réussi à corriger
 const ETAPES_MODIF = [["Relire votre site", 0], ["Faire vos changements", 300], ["Tester chaque bouton", 1e9]];
 let tour = 0; // évite qu'une ancienne création change l'écran d'une autre
+// « Le but / Je veux une appli appelée « Notre Semaine »… » → « Notre Semaine »
+const nomCourt = (t) => { const m = t.slice(0, 600).match(/(?:appel[ée]e?s?|nomm[ée]e?s?|s'appell?e(?:ra)?|le nom(?: est)?)\s*:?\s*[«"“]\s*([^»"”\n]{2,45}?)\s*[»"”]/i); if (m) return m[1]; const l = t.split("\n").map((x) => x.trim()).filter(Boolean), x = l[0]?.length < 40 && l[1] ? l[1] : l[0] || "Votre projet"; return x.length > 60 ? x.slice(0, 57).replace(/\s\S*$/, "") + "…" : x; };
 function ecranConstruction(idee, modif, reprise) {
   const moi = ++tour, ET = modif ? ETAPES_MODIF : ETAPES;
   setNav("projets");
   $("#view").innerHTML = `
   <div class="top">
     <p class="kicker">${modif ? "Je fais vos changements…" : "Création en cours…"}</p>
-    <h1>${esc(modif ? modif.title || "Votre projet" : (idee.length > 70 ? idee.slice(0, 67) + "…" : idee))}</h1>
+    <h1>${esc(modif ? modif.title || "Votre projet" : nomCourt(idee))}</h1>
   </div>
   <div class="prog">
     <div class="l"><span id="reste">${modif ? "Environ 1 minute" : "Environ 2 minutes"}</span><b id="pct">0 %</b></div>
     <div class="track" role="progressbar" aria-label="Avancement" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="bar"><div class="fill" id="fill" style="width:2%"></div></div>
   </div>
   <div class="steps" id="steps">${ET.map(([t], i) => `<div class="s ${i === 0 ? "now" : ""}"><span class="dot"></span><p>${t}</p></div>`).join("")}</div>
-  <p class="note">${modif ? "Votre site n'est pas refait : seuls les points décidés ensemble changent. Moins d'une minute en général." : "Comptez 1 à 3 minutes."} Si la connexion coupe ou si vous fermez la page, la création reprendra à votre retour.</p>`;
+  <p class="note">${modif ? "Votre site n'est pas refait : seuls les points décidés ensemble changent. Moins d'une minute en général." : "Comptez 1 à 3 minutes."} Vous pouvez quitter la page, elle continue toute seule : vous la retrouverez dans « Mes projets ».</p>`;
   let n = 0;
   const maj = () => {
     if (moi !== tour || !$("#pct")) return;
@@ -612,7 +614,15 @@ function ecranConstruction(idee, modif, reprise) {
     });
   };
   const body = reprise ? { action: "continuer", id: reprise.id, token: reprise.token } : modif ? { action: "modifier", id: modif.id, token: modif.token, demande: idee } : { action: "creer", kind, idee };
-  lancer(body, (t) => { n += t.length; maj(); }, (d) => store.set("imagine_encours", { ...d, idee, modif: modif || null, date: Date.now() }))
+  // De retour sur une création déjà avancée : on affiche où elle en est vraiment
+  let ref = reprise || null;
+  const suivi = setInterval(async () => {
+    if (moi !== tour || !$("#pct") || n > 1e9) return clearInterval(suivi);
+    if (!ref || modif || document.hidden) return;
+    try { const a = await publier({ action: "avance", id: ref.id, token: ref.token }); if (a.fait > n) { n = a.fait; maj(); } } catch {}
+  }, reprise ? 3000 : 8000);
+  if (reprise && !modif) publier({ action: "avance", id: ref.id, token: ref.token }).then((a) => { if (a.fait > n) { n = a.fait; maj(); } }).catch(() => {});
+  lancer(body, (t) => { n += t.length; maj(); }, (d) => { ref = d; store.set("imagine_encours", { ...d, idee, modif: modif || null, date: Date.now() }); })
     .then(async (fin) => {
       let p = await voir(fin.id), soucis = [];
       store.set("imagine_encours", null);
@@ -1054,7 +1064,25 @@ function ecranProjets() {
   <div class="top"><h1 style="font-size:30px">Mes projets</h1></div>
   ${l.length ? `<div class="list">${l.map((p) => `<button class="item" type="button" data-id="${esc(p.id)}"><span><b>${esc(p.title)}</b><small>${p.kind === "appli" ? "Appli" : "Site"} · ${new Date(p.date).toLocaleDateString("fr-FR")}</small></span>${IC.arrow}</button>`).join("")}</div>`
     : `<p class="empty">Vous n'avez pas encore de projet. Touchez « Créer » pour commencer.</p>`}`;
-  document.querySelectorAll(".item").forEach((b) => b.onclick = () => (location.hash = "#p/" + b.dataset.id));
+  const cl = () => document.querySelectorAll("#view .item[data-id]").forEach((b) => b.onclick = () => (location.hash = "#p/" + b.dataset.id));
+  cl();
+  if (!connecte()) return;
+  // La liste vient du compte : un projet fini pendant l'absence apparaît tout seul
+  const vue = $("#view").firstElementChild;
+  const relit = async () => {
+    if (!vue.isConnected) return;
+    let d; try { d = await synchro(); } catch { return; }
+    if (!vue.isConnected) return;
+    const c = d?.cours || [], avant = JSON.stringify(l.map((p) => [p.id, p.title])), apres = JSON.stringify(mine().map((p) => [p.id, p.title]));
+    if (avant !== apres) return ecranProjets();
+    $("#encours")?.remove();
+    if (c.length) {
+      vue.insertAdjacentHTML("afterend", `<div class="list" id="encours" style="margin-bottom:12px">${c.map((p, i) => `<button class="item" type="button" data-c="${i}"><span><b>${esc(nomCourt(p.idee))}</b><small>Création en cours · ${Math.min(96, Math.round(4 + p.fait / 34000 * 92))} %</small></span>${IC.arrow}</button>`).join("")}</div>`);
+      document.querySelectorAll("#encours .item").forEach((b) => b.onclick = () => { const p = c[b.dataset.c]; ecranConstruction(p.idee, null, p); });
+      setTimeout(relit, 6000);
+    }
+  };
+  relit();
 }
 
 // Rend true si l'e-mail contient le code (sinon, ancien e-mail avec seulement le lien)

@@ -85,6 +85,14 @@ Deno.serve(async (req) => {
       return json({ ok: true, code: true });
     }
 
+    // Où en est une création laissée en route ?
+    if (b.action === "avance") {
+      if (!UUID.test(b.id ?? "")) return json({ erreur: "Projet introuvable." }, 404);
+      const { data: p } = await db.from("projects").select("edit_token,partiel,travail,html").eq("id", b.id).maybeSingle();
+      if (!p || p.edit_token !== b.token) return json({ erreur: "Projet introuvable." }, 404);
+      return json({ fait: p.partiel?.length ?? 0, pret: !p.travail && !!p.html });
+    }
+
     // Un visiteur ouvre un site
     if (b.action === "site") {
       const { data } = await db.from("projects").select("publie_html,publie_titre,suspendu,actif_jusqua").eq("slug", String(b.slug || "")).maybeSingle();
@@ -273,7 +281,9 @@ Deno.serve(async (req) => {
         if (UUID.test(x?.id) && x?.token) await db.from("projects").update({ owner: user.id }).eq("id", x.id).eq("edit_token", String(x.token)).is("owner", null);
       }
       const { data } = await db.from("projects").select("id,edit_token,title,kind,slug,updated_at").eq("owner", user.id).not("html", "is", null).order("updated_at", { ascending: false }).limit(50);
-      return json({ email: user.email, projets: (data ?? []).map((p) => ({ id: p.id, token: p.edit_token, title: p.title, kind: p.kind, slug: p.slug, date: Date.parse(p.updated_at) })) });
+      const { data: c } = await db.from("projects").select("id,edit_token,prompt,partiel").eq("owner", user.id).is("html", null).not("travail", "is", null).order("created_at", { ascending: false }).limit(5);
+      const cours = (c ?? []).map((p) => ({ id: p.id, token: p.edit_token, idee: String(p.prompt ?? "").slice(0, 600), fait: p.partiel?.length ?? 0 }));
+      return json({ email: user.email, cours, projets: (data ?? []).map((p) => ({ id: p.id, token: p.edit_token, title: p.title, kind: p.kind, slug: p.slug, date: Date.parse(p.updated_at) })) });
     }
 
     // Le propriétaire remplit ses prix et ses infos : on change seulement les valeurs du bloc « fiche », sans IA
