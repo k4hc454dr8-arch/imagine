@@ -55,7 +55,7 @@
     };
   };
 
-  window.outilsEssai = function (cle, info) {
+  window.outilsEssai = function (cle, info, enLigne) {
     const K = "imagine_essai_" + cle, MOI = { id: "moi", pseudo: "Vous" };
     let b = lit(K, null) || { co: false, n: 0, l: [] };
     const garde = () => { if (cle !== "controle") ecrit(K, b); };
@@ -63,7 +63,7 @@
     const doit = () => { if (!b.co) throw new Error("Connectez-vous pour continuer."); };
     const un = (id) => { const x = b.l.find((y) => y.id === Number(id)); if (!x) throw new Error("Publication introuvable."); return x; };
     return async (nom, a) => {
-      if (nom === "envoyer") { info("Aperçu : une fois le site en ligne, cet envoi arrivera dans « Messages »."); return { ok: true }; }
+      if (nom === "envoyer") { info(enLigne ? "Ceci est l'aperçu : rien n'a été envoyé. Pour un vrai essai, touchez « Ouvrir mon vrai site »." : "Aperçu : une fois le site en ligne, cet envoi arrivera dans « Messages »."); return { ok: true }; }
       if (nom === "moi") return b.co ? MOI : null;
       if (nom === "connecter") { if (!b.co) info("Aperçu : vous êtes connecté sous le nom « Vous ». En ligne, chaque visiteur aura son compte."); b.co = true; garde(); return MOI; }
       if (nom === "sortir") { b.co = false; garde(); return null; }
