@@ -1,11 +1,25 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { chercher } from "./noms.ts";
 import { clesPresentes, ovh } from "./ovh.ts";
+import { cf } from "./cloudflare.ts";
 
 // Noms de domaine. Pour l'instant : recherche, et essai à blanc réservé à l'administration (aucun achat possible).
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, "Content-Type": "application/json" } });
+
+async function essaiCloudflare() {
+  if (!Deno.env.get("CLOUDFLARE_TOKEN")) return { manque: ["CLOUDFLARE_TOKEN"] };
+  const sortie: Record<string, unknown> = {};
+  const pas = async (nom: string, f: () => Promise<unknown>) => { try { sortie[nom] = await f(); } catch (e) { sortie[nom] = "ERREUR " + (e as Error).message; } };
+  let compte = "";
+  await pas("cle", async () => (await cf("GET", "/user/tokens/verify")).status);
+  await pas("comptes", async () => { const l = await cf("GET", "/accounts"); compte = l[0]?.id ?? ""; return l.length; });
+  await pas("domaines", async () => (await cf("GET", "/zones")).length);
+  if (compte) await pas("scripts", async () => (await cf("GET", `/accounts/${compte}/workers/scripts`)).length);
+  if (compte) await pas("adresse", async () => (await cf("GET", `/accounts/${compte}/workers/subdomain`)).subdomain);
+  return sortie;
+}
 
 async function essai(domaine: string) {
   const manque = clesPresentes();
@@ -35,6 +49,7 @@ Deno.serve(async (req) => {
     if (b.action === "essai") {
       const { data } = await db.from("reglages").select("valeur").eq("cle", "essai_domaine").maybeSingle();
       if (!data?.valeur?.jeton || data.valeur.jeton !== b.jeton || !/^[a-z0-9-]+\.(fr|com)$/.test(b.domaine ?? "")) return json({ erreur: "Interdit." }, 403);
+      if (b.quoi === "cloudflare") return json(await essaiCloudflare());
       return json(await essai(b.domaine));
     }
     const { data: u } = await db.auth.getUser((req.headers.get("authorization") || "").replace(/^Bearer\s+/i, ""));
