@@ -111,7 +111,7 @@ nav.bar button[aria-current=page]{font-weight:700;color:var(--accentText)}
 .libre textarea::placeholder{white-space:nowrap}.chip.autre{border-style:dashed;color:var(--muted)}.disc>b{font-size:16px}.disc .fil{padding:0}.disc .bul{font-size:14.5px}.disc .mic,.libre .mic{width:46px;height:46px;border-radius:14px}.disc .send,.libre .send{width:46px;height:46px}.libre{align-items:flex-end}.libre textarea.champ{flex:1;min-height:48px;height:48px;max-height:180px;padding:12px 14px;line-height:1.4;resize:none}
 .disc .chip{height:auto;min-height:44px;padding:8px 14px;border-radius:22px;font-size:14px;text-align:left}
 .plan{border:2px dashed var(--accent);border-radius:16px;padding:12px;display:flex;flex-direction:column;gap:8px}.plan ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:6px}.plan li{display:flex;gap:8px;align-items:flex-start;font-size:14px;line-height:1.4}.plan li span{flex:1;overflow-wrap:anywhere}.plan li::before{content:"✓";color:var(--accentText);font-weight:700}.plan li button{border:0;background:none;color:var(--muted);font-size:20px;line-height:1;min-width:36px;min-height:32px}
-.photos{display:flex;gap:10px;overflow-x:auto;padding:4px 2px 8px}.photos figure{position:relative;margin:0;flex:none}.photos img{width:72px;height:72px;object-fit:cover;border-radius:14px;display:block;box-shadow:0 3px 0 var(--sol)}.photos b{position:absolute;left:4px;bottom:4px;min-width:20px;height:20px;border-radius:10px;background:var(--or);color:#3a1c00;font-size:12px;line-height:20px;text-align:center}.photos figure button{position:absolute;right:-4px;top:-4px;width:26px;height:26px;border-radius:13px;border:0;background:var(--text);color:var(--bg);font-size:16px;line-height:1}.photos .envoi{flex:none;align-self:center;font-size:13px;font-weight:600;color:var(--accentText)}
+.photos{display:flex;gap:10px;overflow-x:auto;padding:4px 2px 8px}.photos{flex-wrap:wrap}.photos .pose{flex:1 0 100%;margin:0}.photos figure{position:relative;margin:0;flex:none}.photos img{width:72px;height:72px;object-fit:cover;border-radius:14px;display:block;box-shadow:0 3px 0 var(--sol)}.photos b{position:absolute;left:4px;bottom:4px;min-width:20px;height:20px;border-radius:10px;background:var(--or);color:#3a1c00;font-size:12px;line-height:20px;text-align:center}.photos .posee button{position:static!important;width:auto!important;height:auto!important;padding:0;background:none!important;border:0;display:block;border-radius:14px}.photos .posee b{right:4px;background:#1f7a4d;color:#fff}.photos figure button{position:absolute;right:-4px;top:-4px;width:26px;height:26px;border-radius:13px;border:0;background:var(--text);color:var(--bg);font-size:16px;line-height:1}.photos .envoi{flex:none;align-self:center;font-size:13px;font-weight:600;color:var(--accentText)}
 .quest{border:1px solid var(--border)}.quest b{font-size:16px;line-height:1.35}.chip[aria-pressed=false]{opacity:1}
 .msg summary{min-height:40px;display:flex;align-items:center;gap:6px;cursor:pointer;font-size:14px}.pub{border-top:1px solid var(--border);padding:10px 0;display:flex;flex-direction:column;gap:8px}.pub p,.foot .pub p{margin:0;font-size:14px;text-align:left;color:var(--text);overflow-wrap:anywhere}
 .toast{position:fixed;left:16px;right:16px;bottom:calc(92px + env(safe-area-inset-bottom));z-index:30;margin:0 auto;max-width:420px;padding:12px 16px;border-radius:14px;background:var(--text);color:var(--bg);text-align:center;font-size:14px}
@@ -173,7 +173,7 @@ nav.bar button[aria-current=page] svg{filter:drop-shadow(0 3px 3px var(--ombre))
   <button type="button" data-go="messages"><span class="ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg><span class="bulle hidden" id="bulle"></span></span>Messages</button>
   <button type="button" data-go="compte"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/></svg>Compte</button>
 </nav>
-<script src="cadre.js?v=5"></script>
+<script src="cadre.js?v=6"></script>
 <script src="outils.js?v=5"></script>
 <script>
 const API = "https://ojvtvkfuhqxzgktinoli.supabase.co/functions/v1/creer";
@@ -432,11 +432,12 @@ async function reduit(fichier, cote, qualite) {
   } finally { URL.revokeObjectURL(url); }
 }
 // Bande de vignettes numérotées + ajout. ref = {} avant la création, {id, token} ensuite. fini(nouvelles) après un ajout.
-function bandePhotos(zone, bouton, ref, fini) {
+function bandePhotos(zone, bouton, ref, fini, posee = () => false, montre) {
   const etat = { l: [] };
-  const dessine = () => { zone.innerHTML = etat.l.map((p, i) => `<figure><img src="${esc(p.url)}" alt="${esc(p.description)}" loading="lazy"><b>${i + 1}</b><button type="button" data-p="${p.id}" aria-label="Retirer la photo ${i + 1}">×</button></figure>`).join(""); zone.classList.toggle("hidden", !etat.l.length); };
+  const dessine = () => { zone.innerHTML = etat.l.map((p, i) => posee(p.url) ? `<figure class="posee"><button type="button" data-voir="${i}" aria-label="Voir la photo ${i + 1} sur le site"><img src="${esc(p.url)}" alt="${esc(p.description)}" loading="lazy"><b>✓ Voir</b></button></figure>` : `<figure><img src="${esc(p.url)}" alt="${esc(p.description)}" loading="lazy"><b>${i + 1}</b><button type="button" data-p="${p.id}" aria-label="Retirer la photo ${i + 1}">×</button></figure>`).join("") + (etat.l.some((p) => posee(p.url)) ? '<p class="lab pose">✓ = déjà sur votre site. Touchez la photo pour la voir à sa place.</p>' : ""); zone.classList.toggle("hidden", !etat.l.length); };
   etat.pret = appelIA({ action: "photos", ...ref }, 20000).then((d) => { etat.l = d.photos || []; dessine(); }).catch(() => {});
   zone.onclick = async (e) => {
+    const w = e.target.closest("[data-voir]"); if (w) return montre(etat.l[+w.dataset.voir].url);
     const b = e.target.closest("[data-p]"); if (!b) return; b.disabled = true;
     const d = await appelIA({ action: "supprimer_photo", photo: +b.dataset.p }, 20000).catch(() => ({ erreur: "Connexion coupée. Réessayez." }));
     if (d.erreur) { b.disabled = false; toast(d.erreur); return; }
@@ -659,13 +660,18 @@ function discussion(p, moi) {
   const K = "imagine_disc_" + p.id, ref = { id: p.id, token: moi.token }, inp = $("#chg"), etat = $("#etat");
   let c = store.get(K, null) || { fil: [], plan: [], choix: [] }, attend = false;
   const dessine = () => {
-    $("#dfil").innerHTML = (c.fil.length ? "" : '<div class="bul ia">Dites-moi tout ce que vous aimeriez changer. On en discute, et je modifie tout en une seule fois quand c\'est clair. Pour vos vraies photos, touchez l\'appareil photo.</div>') + c.fil.slice(-14).map((x) => `<div class="bul ${x.de === "ia" ? "ia" : "moi"}">${esc(x.t)}</div>`).join("") + (attend ? '<div class="bul ia pense" role="status">Je réfléchis…</div>' : "");
+    $("#dfil").innerHTML = (c.fil.length ? "" : store.get("imagine_modifs", {})[p.id] ? '<div class="bul ia">Vos derniers changements sont appliqués, cette discussion repart de zéro. Autre chose à changer ? Dites-moi.</div>' : '<div class="bul ia">Dites-moi tout ce que vous aimeriez changer. On en discute, et je modifie tout en une seule fois quand c\'est clair. Pour vos vraies photos, touchez l\'appareil photo.</div>') + c.fil.slice(-14).map((x) => `<div class="bul ${x.de === "ia" ? "ia" : "moi"}">${esc(x.t)}</div>`).join("") + (attend ? '<div class="bul ia pense" role="status">Je réfléchis…</div>' : "");
     $("#dchoix").innerHTML = attend ? "" : c.choix.map((x) => `<button type="button" class="chip">${esc(x)}</button>`).join("");
     $("#dplan").innerHTML = c.plan.length ? `<div class="plan"><b>${c.plan.length} changement${c.plan.length > 1 ? "s" : ""} prévu${c.plan.length > 1 ? "s" : ""}</b><ul>${c.plan.map((x, i) => `<li><span>${esc(x)}</span><button type="button" data-i="${i}" aria-label="Retirer ce changement">×</button></li>`).join("")}</ul><button class="go" id="applique" type="button" ${attend ? "disabled" : ""}>${c.plan.length > 1 ? "Appliquer tout en une fois" : "Appliquer ce changement"}</button></div>` : "";
     if ($("#applique")) $("#applique").onclick = appliquer;
     store.set(K, c.fil.length ? c : null);
   };
-  const bande = bandePhotos($("#bande"), $("#addph"), ref, (n) => dire((n.length > 1 ? "J'ai ajouté des photos : " : "J'ai ajouté une photo : ") + n.map(([k, d]) => `photo ${k} (${d})`).join(", ")));
+  const bande = bandePhotos($("#bande"), $("#addph"), ref, (n) => dire((n.length > 1 ? "J'ai ajouté des photos : " : "J'ai ajouté une photo : ") + n.map(([k, d]) => `photo ${k} (${d})`).join(", ")), (u) => (p.html || "").includes(u), montrer);
+  function montrer(url) {
+    const pv = $("#pv"); pv.closest(".frame").scrollIntoView({ block: "center", behavior: "smooth" });
+    pv.contentWindow.postMessage({ imagine: "montre", url }, "*");
+  }
+  if ($("#faits")) bande.pret.then(() => { const n = bande.l.filter((x) => (p.html || "").includes(x.url)); if (n.length && $("#faits")) { $("#faits").insertAdjacentHTML("beforeend", '<button class="link" id="voirfait" type="button" style="margin:0">Voir mes photos sur le site ›</button>'); let i = 0; $("#voirfait").onclick = () => montrer(n[i++ % n.length].url); } });
   async function dire(t) {
     if (attend || !t) return;
     if (reco) reco.stop();

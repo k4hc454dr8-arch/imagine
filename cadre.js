@@ -54,6 +54,21 @@
       const d = e.data; if (e.source !== parent || !d || d.imagine !== "recu" || !attente[d.id]) return;
       const [ok, non] = attente[d.id]; delete attente[d.id]; d.erreur ? non(new Error(d.erreur)) : ok(d.r);
     });
+    // Amène l'aperçu jusqu'à une photo, en ouvrant la bonne page si elle est cachée.
+    const pause = (n) => new Promise((r) => setTimeout(r, n));
+    addEventListener("message", async (e) => {
+      const d = e.data; if (e.source !== parent || !d || d.imagine !== "montre" || controle) return;
+      const cible = () => [...document.querySelectorAll("img,[style*='url(']")].find((x) => x.offsetParent !== null && ((x.currentSrc || x.src || "") + (x.getAttribute("style") || "")).includes(d.url));
+      await pause(document.readyState === "complete" ? 0 : 700);
+      let x = cible();
+      if (!x) for (const b of [...document.querySelectorAll("nav a,nav button,header a,header button,[role=tab]")].slice(0, 12)) { if (b.offsetParent === null || /^(https?|tel|mailto|sms):/i.test(b.getAttribute("href") || "")) continue; b.click(); await pause(250); if ((x = cible())) break; }
+      if (x) {
+        const va = () => x.scrollIntoView({ block: "center" });
+        x.loading = "eager"; va(); await pause(500); va();
+        const av = [x.style.outline, x.style.outlineOffset]; x.style.outline = "4px solid #ff8a1f"; x.style.outlineOffset = "-4px"; setTimeout(() => { x.style.outline = av[0]; x.style.outlineOffset = av[1]; }, 2500);
+      }
+      parent.postMessage({ imagine: "montree", ok: !!x }, "*");
+    });
     if (controle) {
       let touche = "";
       const dit = (t) => parent.postMessage({ imagine: "souci", t }, "*");
