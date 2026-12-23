@@ -10,16 +10,16 @@ const UUID = /^[0-9a-f-]{36}$/i, DESSIN = /creation:\/\/([a-z0-9][a-z0-9_%+-]*)(
 const VIDE = "data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 40 30%27%3E%3Crect width=%2740%27 height=%2730%27 fill=%27%23d9cfc4%27/%3E%3C/svg%3E";
 // Tolère un texte copié en trop autour de la clé (« Votre clé API : … »)
 const CLE = () => { const t = Deno.env.get("PIXABAY_KEY") ?? ""; return t.match(/\d+-[0-9a-f]{25}/i)?.[0] ?? t.trim(); };
-type Photo = { id: number; url: string; grande: string };
+type Photo = { id: number; url: string; grande: string; petite?: string };
 
-async function chercher(q: string, sens: string): Promise<Photo[]> {
-  const cle = `${q}|${sens}`;
+async function chercher(q: string, sens: string, langue = "en"): Promise<Photo[]> {
+  const cle = `${q}|${sens}${langue === "en" ? "" : "|" + langue}`;
   const { data } = await db.from("banque").select("resultats").eq("requete", cle).gte("created_at", new Date(Date.now() - 20 * 3600000).toISOString()).maybeSingle();
   if (data) return data.resultats;
-  const p = new URLSearchParams({ key: CLE(), q: q.slice(0, 100), lang: "en", image_type: "photo", safesearch: "true", min_width: "900", per_page: "20", ...(sens ? { orientation: sens === "portrait" ? "vertical" : "horizontal" } : {}) });
+  const p = new URLSearchParams({ key: CLE(), q: q.slice(0, 100), lang: langue, image_type: "photo", safesearch: "true", min_width: "900", per_page: "30", ...(sens ? { orientation: sens === "portrait" ? "vertical" : "horizontal" } : {}) });
   const r = await fetch("https://pixabay.com/api/?" + p, { signal: AbortSignal.timeout(10000) });
   if (!r.ok) throw new Error("Pixabay " + r.status + " " + (await r.text()).slice(0, 150));
-  const l: Photo[] = ((await r.json()).hits ?? []).map((h: { id: number; webformatURL: string; largeImageURL: string }) => ({ id: h.id, url: h.webformatURL, grande: h.largeImageURL }));
+  const l: Photo[] = ((await r.json()).hits ?? []).map((h: { id: number; webformatURL: string; largeImageURL: string }) => ({ id: h.id, petite: h.webformatURL, url: h.webformatURL, grande: h.largeImageURL }));
   await db.from("banque").upsert({ requete: cle, resultats: l, created_at: new Date().toISOString() });
   return l;
 }
@@ -58,6 +58,7 @@ async function creer(html: string, projet: string) {
       const im = await dessiner(r.valeur, mots);
       const { error } = await db.storage.from("photos").upload(chemin, im, { contentType: "image/jpeg", upsert: true, cacheControl: "31536000" }); if (error) throw error;
       await db.from("envois").insert([{ ip_hash: "dessin", cible: "dessin:" + projet }, { ip_hash: "dessin", cible: "dessins" }]);
+      await db.from("dessins").upsert({ chemin, projet: projet, mots });
       table.set(brut, adresse); faits++;
     } catch (e) { console.error(mots, (e as Error).message); if (/NSFW|4006|limit|neurons|flagged/i.test((e as Error).message)) table.set(brut, VIDE); }
   }));
@@ -89,6 +90,56 @@ Deno.serve(async (req) => {
       const probleme = await chercher("flower", "").then(() => null, (e) => e.message.replaceAll(CLE() || "~", "***"));
       return json({ probleme, ...(await remplir(String(b.html ?? "").slice(0, 5000))) });
     }
+    // « Changer une image » : le propriétaire choisit une autre photo ou un autre dessin, sans IA de texte
+    if (["chercher", "proposer", "changer"].includes(b.action)) {
+      const { data: u } = await db.auth.getUser((req.headers.get("authorization") || "").replace(/^Bearer\s+/i, ""));
+      if (!u.user) return json({ erreur: "Connectez-vous pour continuer.", connexion: true }, 401);
+      const { data: p } = UUID.test(b.id ?? "") ? await db.from("projects").select("id,owner,html,publie_html,suspendu,travail,updated_at").eq("id", b.id).maybeSingle() : { data: null };
+      if (!p?.html || p.owner !== u.user.id || p.suspendu) return json({ erreur: "Projet introuvable." }, 404);
+      const RACINE = db.storage.from("photos").getPublicUrl("").data.publicUrl.replace(/\/$/, "") + "/";
+      if (b.action === "chercher") {
+        const q = String(b.q ?? "").toLowerCase().replace(/[^\p{L}\p{N} '-]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+        if (q.length < 2) return json({ erreur: "Écrivez ce que vous cherchez." }, 400);
+        if (!(await permis("photos:" + p.id, 150))) return json({ erreur: "Beaucoup de recherches aujourd'hui. Réessayez demain." }, 429);
+        await db.from("envois").insert({ ip_hash: "photos", cible: "photos:" + p.id });
+        return json({ q, photos: (await chercher(q, "", "fr")).slice(0, 18).map((x) => ({ id: x.id, petite: x.petite })) });
+      }
+      const actuelle = String(b.adresse ?? "");
+      if (!actuelle.startsWith(RACINE) || !/^(banque|creation)\/[\w-]+\.jpg$/.test(actuelle.slice(RACINE.length)) || !p.html.includes(actuelle)) return json({ erreur: "Cette image n'est plus sur le site. Rechargez la page." }, 404);
+      if (b.action === "proposer") {
+        const { data: d } = await db.from("dessins").select("mots").eq("chemin", actuelle.slice(RACINE.length)).eq("projet", p.id).maybeSingle(), { data: r } = await db.from("reglages").select("valeur").eq("cle", "dessins").maybeSingle();
+        if (!d || !r) return json({ erreur: "Ce dessin ne peut pas être refait. Demandez-en un autre dans la discussion." }, 409);
+        if (!(await permis("dessin:" + p.id, 15)) || !(await permis("dessins", 108))) return json({ erreur: "Plus de nouveaux dessins pour aujourd'hui. Réessayez demain." }, 429);
+        const l = await Promise.all([0, 1, 2].map(async () => {
+          try {
+            const chemin = `creation/${(await empreinte(crypto.randomUUID()))}.jpg`, { error } = await db.storage.from("photos").upload(chemin, await dessiner(r.valeur, d.mots), { contentType: "image/jpeg", cacheControl: "31536000" });
+            if (error) throw error;
+            await db.from("dessins").insert({ chemin, projet: p.id, mots: d.mots }).throwOnError();
+            await db.from("envois").insert([{ ip_hash: "dessin", cible: "dessin:" + p.id }, { ip_hash: "dessin", cible: "dessins" }]);
+            return RACINE + chemin;
+          } catch (e) { console.error("proposer", (e as Error).message); return null; }
+        }));
+        const ok = l.filter(Boolean);
+        return ok.length ? json({ dessins: ok }) : json({ erreur: "Le dessinateur ne répond pas, réessayez dans un instant." }, 502);
+      }
+      if (p.travail) return json({ erreur: "Un changement est en cours. Attendez qu'il soit fini." }, 409);
+      let nouvelle = "";
+      if (b.dessin) {
+        const { data: d } = await db.from("dessins").select("chemin").eq("chemin", String(b.dessin).slice(RACINE.length)).eq("projet", p.id).maybeSingle();
+        if (d) nouvelle = RACINE + d.chemin;
+      } else if (b.photo) {
+        const x = (await chercher(String(b.q ?? "").slice(0, 80), "", "fr")).find((h) => h.id === Number(b.photo));
+        if (x) nouvelle = await copier(x, /-g\.jpg$/.test(actuelle));
+      }
+      if (!nouvelle) return json({ erreur: "Cette image n'est plus disponible. Choisissez-en une autre." }, 409);
+      const html = p.html.replaceAll(actuelle, nouvelle), enLigne = !!p.publie_html && p.publie_html === p.html, h = new Date().toISOString();
+      if (html !== p.html) {
+        const { data: fait } = await db.from("projects").update({ html, updated_at: h, ...(enLigne ? { publie_html: html, publie_le: h } : {}) }).eq("id", p.id).eq("updated_at", p.updated_at).select("id").maybeSingle();
+        if (!fait) return json({ erreur: "Le site a changé entre-temps. Rechargez la page." }, 409);
+      }
+      return json({ ok: true, en_ligne: enLigne, attente: !!p.publie_html && !enLigne });
+    }
+
     if (b.action !== "poser" || !UUID.test(b.id ?? "")) return json({ erreur: "Action inconnue." }, 400);
     const { data: p } = await db.from("projects").select("id,edit_token,owner,html,updated_at").eq("id", b.id).maybeSingle();
     let permis = !!p && p.edit_token === b.token;

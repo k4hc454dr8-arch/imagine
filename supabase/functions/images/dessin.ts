@@ -30,7 +30,7 @@ export async function installer() {
   return { adresse: `https://imagine-dessins.${sous}.workers.dev/`, cle };
 }
 export async function dessiner(r: { adresse: string; cle: string }, mots: string) {
-  const prompt = `${mots}. High quality, clean composition, centered subject, no text, no letters, no logo of a real brand, no watermark.`;
+  const prompt = `${mots}. Wordless illustration, clean simple composition, centered subject, plain background, high quality.`;
   const x = await fetch(r.adresse, { method: "POST", headers: { "x-cle": r.cle, "content-type": "application/json" }, body: JSON.stringify({ prompt }), signal: AbortSignal.timeout(40000) });
   if (!x.ok || !(x.headers.get("content-type") ?? "").startsWith("image/")) throw new Error("Dessin " + x.status + " " + (await x.text()).slice(0, 250));
   return await x.arrayBuffer();
