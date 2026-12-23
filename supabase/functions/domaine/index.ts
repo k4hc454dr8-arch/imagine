@@ -23,7 +23,7 @@ async function panier(domaine: string, contact: number) {
   const offre = (await ovh("GET", `${p}/domain?domain=${domaine}`)).find((o: Ligne) => o.action === "create" && o.pricingMode === "create-default" && o.orderable);
   if (!offre) throw new Error("INDISPONIBLE");
   const it = await ovh("POST", p + "/domain", { domain: domaine, duration: "P1Y" });
-  for (const [label, value] of [["OWNER_CONTACT", "/domain/contact/" + contact], ["OWNER_LEGAL_AGE", "true"]]) await ovh("POST", `${p}/item/${it.itemId}/configuration`, { label, value });
+  for (const [label, value] of [["OWNER_CONTACT", "/me/contact/" + contact], ["OWNER_LEGAL_AGE", "true"]]) await ovh("POST", `${p}/item/${it.itemId}/configuration`, { label, value });
   const total = (await ovh("GET", p + "/checkout")).prices;
   if (!(total.withoutTax.value <= PRIX_MAX_HT)) throw new Error("INDISPONIBLE");
   return { p, ttc: total.withTax.value };
@@ -150,6 +150,7 @@ Deno.serve(async (req) => {
         return json({ ok: true, n: l.length });
       }
       if (!/^[a-z0-9-]+\.(fr|com)$/.test(b.domaine ?? "")) return json({ erreur: "Interdit." }, 403);
+      if (b.quoi === "fiche") { const l = await ovh("GET", "/domain/contact"), n = Math.max(...l.map((x: Ligne) => x.id)); return json({ contact: n, essai: await panier(b.domaine, n).then((x) => x.ttc, (e) => e.message) }); }
       if (b.quoi === "cloudflare") return json(await essaiCloudflare());
       return json(await essai(b.domaine));
     }
@@ -179,8 +180,9 @@ Deno.serve(async (req) => {
       if (autre) { if (autre.etat !== "choisi" || (autre as any).projects?.abonnement || Date.parse(autre.maj) > Date.now() - 2 * 86400000) return json({ erreur: "Ce nom vient d'être choisi par quelqu'un d'autre." }, 409); await db.from("domaines").delete().eq("id", autre.id); }
       if (await libre(domaine) !== true) return json({ erreur: "Ce nom n'est plus libre. Choisissez-en un autre." }, 409);
       let contact: number, ttc: number;
-      try { contact = (await ovh("POST", "/domain/contact", t.contact)).id; ttc = (await panier(domaine, contact)).ttc; }
-      catch (e) { const m = (e as Error).message; console.error("choisir", m); return json({ erreur: m === "INDISPONIBLE" ? "Ce nom n'est pas disponible à la vente. Choisissez-en un autre." : /OVH 400/.test(m) ? "Les informations du titulaire sont refusées. Vérifiez-les, puis réessayez." : "La réservation ne répond pas, réessayez." }, 400); }
+      let fiche = false;
+      try { contact = (await ovh("POST", "/domain/contact", t.contact)).id; fiche = true; ttc = (await panier(domaine, contact)).ttc; }
+      catch (e) { const m = (e as Error).message; console.error("choisir", fiche ? "panier" : "contact", m); return json({ erreur: m === "INDISPONIBLE" ? "Ce nom n'est pas disponible à la vente. Choisissez-en un autre." : /OVH 400/.test(m) && !fiche ? "Les informations du titulaire sont refusées. Vérifiez-les, puis réessayez." : "La réservation ne répond pas, réessayez." }, 400); }
       const { data: n, error } = await db.from("domaines").upsert({ projet: p.id, domaine, contact_ovh: contact, prix_ttc: ttc, etat: "choisi", note: null, essais: 0, maj: new Date().toISOString() }, { onConflict: "projet" }).select().single();
       if (error) throw error;
       return json({ domaine: vue(n) });
