@@ -111,7 +111,7 @@ nav.bar button[aria-current=page]{font-weight:700;color:var(--accentText)}
 .libre textarea::placeholder{white-space:nowrap}.chip.autre{border-style:dashed;color:var(--muted)}.disc>b{font-size:16px}.disc .fil{padding:0}.disc .bul{font-size:14.5px}.disc .mic,.libre .mic{width:46px;height:46px;border-radius:14px}.disc .send,.libre .send{width:46px;height:46px}.libre{align-items:flex-end}.libre textarea.champ{flex:1;min-height:48px;height:48px;max-height:180px;padding:12px 14px;line-height:1.4;resize:none}
 .disc .chip{height:auto;min-height:44px;padding:8px 14px;border-radius:22px;font-size:14px;text-align:left}
 .plan{border:2px dashed var(--accent);border-radius:16px;padding:12px;display:flex;flex-direction:column;gap:8px}.plan ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:6px}.plan li{display:flex;gap:8px;align-items:flex-start;font-size:14px;line-height:1.4}.plan li span{flex:1;overflow-wrap:anywhere}.plan li::before{content:"✓";color:var(--accentText);font-weight:700}.plan li button{border:0;background:none;color:var(--muted);font-size:20px;line-height:1;min-width:36px;min-height:32px}
-.photos{display:flex;gap:10px;overflow-x:auto;padding:4px 2px 8px}.photos{flex-wrap:wrap}.photos .pose{flex:1 0 100%;margin:0}.photos figure{position:relative;margin:0;flex:none}.photos img{width:72px;height:72px;object-fit:cover;border-radius:14px;display:block;box-shadow:0 3px 0 var(--sol)}.photos b{position:absolute;left:4px;bottom:4px;min-width:20px;height:20px;border-radius:10px;background:var(--or);color:#3a1c00;font-size:12px;line-height:20px;text-align:center}.photos .posee button{position:static!important;width:auto!important;height:auto!important;padding:0;background:none!important;border:0;display:block;border-radius:14px}.photos .posee b{right:4px;background:#1f7a4d;color:#fff}.photos figure button{position:absolute;right:-4px;top:-4px;width:26px;height:26px;border-radius:13px;border:0;background:var(--text);color:var(--bg);font-size:16px;line-height:1}.photos .envoi{flex:none;align-self:center;font-size:13px;font-weight:600;color:var(--accentText)}
+.photos{display:flex;gap:10px;overflow-x:auto;padding:4px 2px 8px}.dom{display:grid;gap:10px;text-align:left}.dom p{text-align:left}.dom .url{margin:0}.dom .gros{font-size:21px;overflow-wrap:anywhere}.dom .champ{min-height:48px;margin:4px 0 8px}.dom .chip[aria-checked=true]{background:var(--or);color:#3a1c00}.coche{display:flex;gap:10px;font-size:14px;line-height:1.4}.coche input{width:22px;height:22px;flex:none}.photos{flex-wrap:wrap}.photos .pose{flex:1 0 100%;margin:0}.photos figure{position:relative;margin:0;flex:none}.photos img{width:72px;height:72px;object-fit:cover;border-radius:14px;display:block;box-shadow:0 3px 0 var(--sol)}.photos b{position:absolute;left:4px;bottom:4px;min-width:20px;height:20px;border-radius:10px;background:var(--or);color:#3a1c00;font-size:12px;line-height:20px;text-align:center}.photos .posee button{position:static!important;width:auto!important;height:auto!important;padding:0;background:none!important;border:0;display:block;border-radius:14px}.photos .posee b{right:4px;background:#1f7a4d;color:#fff}.photos figure button{position:absolute;right:-4px;top:-4px;width:26px;height:26px;border-radius:13px;border:0;background:var(--text);color:var(--bg);font-size:16px;line-height:1}.photos .envoi{flex:none;align-self:center;font-size:13px;font-weight:600;color:var(--accentText)}
 .quest{border:1px solid var(--border)}.quest b{font-size:16px;line-height:1.35}.chip[aria-pressed=false]{opacity:1}
 .msg summary{min-height:40px;display:flex;align-items:center;gap:6px;cursor:pointer;font-size:14px}.pub{border-top:1px solid var(--border);padding:10px 0;display:flex;flex-direction:column;gap:8px}.pub p,.foot .pub p{margin:0;font-size:14px;text-align:left;color:var(--text);overflow-wrap:anywhere}
 .toast{position:fixed;left:16px;right:16px;bottom:calc(92px + env(safe-area-inset-bottom));z-index:30;margin:0 auto;max-width:420px;padding:12px 16px;border-radius:14px;background:var(--text);color:var(--bg);text-align:center;font-size:14px}
@@ -288,7 +288,7 @@ const entete = async () => { const j = await jeton(); return { "content-type": "
 function souci(d) { if (d.connexion) store.set("imagine_session", null); const e = new Error(d.erreur); e.final = true; e.connexion = d.connexion; e.payer = d.payer; return e; }
 const connecte = () => !!store.get("imagine_session", null);
 const euros = (c) => (c / 100).toLocaleString("fr-FR", { minimumFractionDigits: c % 100 ? 2 : 0 }) + " €";
-const TARIF = { mise_en_ligne: 2900, mois: 500, jours_inclus: 30 };
+const TARIF = { mise_en_ligne: 3500, mois: 500, jours_inclus: 30 };
 async function caisse(b) {
   const d = await (await fetch(BASE + "paiement", { method: "POST", headers: await entete(), body: JSON.stringify(b) })).json();
   if (d.erreur) throw souci(d);
@@ -390,7 +390,7 @@ function ecranCreer(msg) {
   </div>
   <div class="prix"><p class="t">Tarif simple</p>
     <div class="deux"><div class="card"><b>Offert</b><span>La baguette magique (le rond doré), une création complète avec son aperçu, et 2 changements.</span></div>
-    <div class="card fort"><b>${euros(TARIF.mise_en_ligne)}</b><span>Votre projet en ligne, messages reçus, 30 changements par mois. Puis ${euros(TARIF.mois)} par mois, après ${TARIF.jours_inclus} jours inclus. Arrêt quand vous voulez.</span></div></div></div>`;
+    <div class="card fort"><b>${euros(TARIF.mise_en_ligne)}</b><span>Votre projet en ligne avec son nom de domaine en .fr, messages reçus, 30 changements par mois. Puis ${euros(TARIF.mois)} par mois, après ${TARIF.jours_inclus} jours inclus. Arrêt quand vous voulez.</span></div></div></div>`;
   if (connecte()) publier({ action: "droits" }).then((d) => { const o = $("#offre"); if (!o) return; o.textContent = d.admin ? "Compte administrateur : créations illimitées" : d.creations > 0 ? `${d.creations} création${d.creations > 1 ? "s" : ""} disponible${d.creations > 1 ? "s" : ""}` : "Création offerte utilisée"; }).catch(() => {});
   if (cours) $("#cours").onclick = () => ecranConstruction(cours.idee, cours.modif, cours);
   const ta = $("#idee"), etat = $("#etat");
@@ -751,7 +751,7 @@ function ecranOffre(msg) {
   ${l.length ? `<p class="note">Choisissez le projet à mettre en ligne :</p><div class="list">${l.map((p) => `<button class="item" type="button" data-id="${esc(p.id)}"><b>${esc(p.title)}</b>${IC.arrow}</button>`).join("")}</div>` : ""}`;
   document.querySelectorAll(".item").forEach((b) => b.onclick = () => (location.hash = "#p/" + b.dataset.id)); scrollTo(0, 0);
 }
-const detailPrix = () => `<ul class="avant"><li>Votre site en ligne, avec un lien à partager</li><li>Messages, réservations et commandes reçus</li><li>30 changements par mois et 3 nouvelles créations</li></ul><p class="tarif"><b>${euros(TARIF.mise_en_ligne)}</b> aujourd'hui, ${TARIF.jours_inclus} jours inclus<br>puis ${euros(TARIF.mois)} par mois, sans engagement</p>`;
+const detailPrix = () => `<ul class="avant"><li>Votre site en ligne avec son propre nom en .fr, renouvelé tant que vous êtes abonné</li><li>Messages, réservations et commandes reçus</li><li>30 changements par mois et 3 nouvelles créations</li></ul><p class="tarif"><b>${euros(TARIF.mise_en_ligne)}</b> aujourd'hui, ${TARIF.jours_inclus} jours inclus<br>puis ${euros(TARIF.mois)} par mois, sans engagement</p>`;
 
 /* ---------- Mise en ligne ---------- */
 const enAdresse = (t) => String(t || "").split(/ [–|·:-] /)[0].normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 40).replace(/^-+|-+$/g, "");
@@ -767,10 +767,12 @@ function blocEnLigne(p, moi, info) {
     z.innerHTML = `
     <label class="lab" for="adr">Adresse de votre site</label>
     <div class="adr"><span>…/s/?</span><input id="adr" maxlength="40" autocapitalize="none" autocorrect="off" spellcheck="false" value="${esc(p.slug || enAdresse(p.title))}"></div>
+    <div id="domaine"></div>
     <p class="err hidden" id="lmsg" role="alert"></p>
     <div id="aPayer"></div>
     <button class="go" id="valider" type="button">Mettre en ligne</button>
     <p id="reste2"></p>`;
+    if (connecte()) blocDomaine(p);
     let regle = false;
     const pasPaye = (d) => { regle = false; if (!$("#aPayer")) return; $("#aPayer").innerHTML = `<div class="card fort" style="margin:4px 0">${detailPrix()}</div>`; $("#valider").textContent = "Mettre en ligne · " + euros(d.abonnement ? TARIF.mois : TARIF.mise_en_ligne); $("#reste2").textContent = d.changements == null ? "" : d.changements > 0 ? `Encore ${d.changements} changement${d.changements > 1 ? "s" : ""} offert${d.changements > 1 ? "s" : ""} avant la mise en ligne.` : "Vos changements offerts sont utilisés."; };
     if (connecte()) publier({ action: "droits", id: p.id }).then((d) => { if (d.admin || d.paye) { regle = true; if ($("#reste2")) $("#reste2").textContent = d.admin ? "Compte administrateur : mise en ligne gratuite." : "Déjà réglé."; } else pasPaye(d); }).catch(() => {}); else pasPaye({});
@@ -782,19 +784,20 @@ function blocEnLigne(p, moi, info) {
     $("#valider").onclick = () => agir($("#valider"), "Mise en ligne…", { action: "publier", slug: enAdresse($("#adr").value) }, (d) => blocEnLigne({ ...p, slug: d.slug, publie_le: d.publie_le }, moi, "Votre site est en ligne !"), payer);
     return;
   }
-  const url = lienSite(p.slug), retard = Date.parse(p.updated_at) > Date.parse(p.publie_le);
+  let url = lienSite(p.slug); const retard = Date.parse(p.updated_at) > Date.parse(p.publie_le);
   z.innerHTML = `
     <p class="ok" role="status">✓ ${esc(info || (retard ? "En ligne, mais vos derniers changements n'y sont pas encore." : "Votre site est en ligne."))}</p>
     <a class="url" href="${esc(url)}" target="_blank" rel="noopener">${esc(url.replace("https://", ""))}</a>
     <p class="err hidden" id="lmsg" role="alert"></p>
     ${retard ? '<button class="go" id="maj" type="button">Mettre à jour le site en ligne</button>' : ""}
     <button class="${retard ? "pill mid" : "go"}" id="partage" type="button">Partager le lien</button>
+    <div id="domaine"></div>
     <div id="modere"></div>
     <button class="link hidden" id="gerer" type="button">Gérer ou arrêter mon abonnement</button>
     <button class="link" id="retirer" type="button">Retirer le site d'internet</button>`;
   publier({ action: "droits", id: p.id }).then((d) => {
     if (!$("#gerer")) return;
-    if (d.abonnement) $("#gerer").classList.remove("hidden");
+    if (d.abonnement) { $("#gerer").classList.remove("hidden"); blocDomaine(p, true, (n) => { url = "https://" + n; const a = $(".foot .url") || $("#ligne > .url"); if (a) { a.href = url; a.textContent = n; } }); }
     if (!d.admin && d.paye === false) { $(".foot .ok").textContent = "Votre site est en pause : l'abonnement est arrêté."; const b = document.createElement("button"); b.className = "go"; b.type = "button"; b.textContent = "Remettre en ligne · " + euros(TARIF.mois) + " par mois"; b.onclick = async () => { b.disabled = true; try { const x = await caisse({ action: "payer", id: p.id }); if (x.url) location.href = x.url; else ecranApercu(p.id); } catch (e) { b.disabled = false; dit(e.message); } }; $("#partage").before(b); }
   }).catch(() => {});
   $("#gerer").onclick = async () => { $("#gerer").disabled = true; try { location.href = (await caisse({ action: "gerer", id: p.id })).url; } catch (e) { $("#gerer").disabled = false; dit(e.message); } };
@@ -808,6 +811,66 @@ function blocEnLigne(p, moi, info) {
     if (!sur) { sur = true; $("#retirer").textContent = "Touchez encore pour confirmer"; return; }
     agir($("#retirer"), "Retrait…", { action: "retirer" }, () => blocEnLigne({ ...p, publie_le: null }, moi));
   };
+}
+
+/* Nom de domaine en .fr, compris dans la mise en ligne */
+async function nomDomaine(b) {
+  const d = await (await fetch(BASE + "domaine", { method: "POST", headers: await entete(), body: JSON.stringify(b) })).json();
+  if (d.erreur) throw souci(d);
+  return d;
+}
+async function blocDomaine(p, paye, actif) {
+  const z = $("#domaine"); if (!z) return;
+  const mot = (e) => e instanceof TypeError ? "Connexion impossible, réessayez." : e.message;
+  let d; try { d = (await nomDomaine({ action: "etat", id: p.id })).domaine; } catch { return; }
+  if (!z.isConnected) return;
+  const affiche = () => {
+    if (!d || d.etat === "erreur") return choisir(d?.note);
+    const T = { choisi: paye ? ["Installation en préparation", "Votre nom sera acheté puis branché automatiquement."] : ["Réservé pour vous", "Il sera acheté à votre nom juste après le paiement."], actif: ["C'est votre adresse", "Votre site s'ouvre maintenant avec ce nom."], a_verifier: ["Vérification en cours", "Nous vérifions un détail. Vous n'avez rien à faire ni à repayer."] }[d.etat] || ["Installation en cours", "Cela prend en général de quelques minutes à 48 heures. En attendant, votre lien actuel marche."];
+    z.innerHTML = `<div class="card dom"><span class="lab">Votre nom de domaine</span>${d.etat === "actif" ? `<a class="url" href="https://${esc(d.domaine)}" target="_blank" rel="noopener">${esc(d.domaine)}</a>` : `<b class="gros">${esc(d.domaine)}</b>`}<p style="margin:0"><b>${T[0]}.</b> ${T[1]}</p>${d.etat === "choisi" ? '<button type="button" class="link" id="dchange" style="margin:0">Changer de nom</button>' : ""}</div>`;
+    if ($("#dchange")) $("#dchange").onclick = () => choisir();
+  };
+  const choisir = (note) => {
+    z.innerHTML = `<div class="card dom"><b>Votre nom de domaine en .fr</b><p class="lab" style="margin:0">Compris dans le prix. C'est l'adresse que vos clients taperont, par exemple <b>${esc(enAdresse(p.title).split("-")[0] || "monsite")}.fr</b></p>
+      ${note ? `<p class="err" style="margin:0">${esc(note)}</p>` : ""}
+      <label class="lab" for="dnom">Le nom que vous voulez</label><div class="adr"><input id="dnom" maxlength="50" autocapitalize="none" autocorrect="off" spellcheck="false" value="${esc(p.slug || enAdresse(p.title))}"><span>.fr</span></div>
+      <button type="button" class="pill mid" id="dvoir">Vérifier s'il est libre</button><div id="dres" role="status"></div>
+      <p class="lab" style="margin:0">Pas encore d'idée ? Vous pourrez le choisir après la mise en ligne.</p></div>`;
+    $("#dvoir").onclick = async () => {
+      const b = $("#dvoir"), o = $("#dres"); b.disabled = true; o.textContent = "Je regarde…";
+      try {
+        const r = await nomDomaine({ action: "chercher", nom: $("#dnom").value }); if (!o.isConnected) return;
+        const f = r.resultats[0], l = f.libre ? [f] : r.idees;
+        o.innerHTML = `<p style="margin:0 0 8px">${f.libre ? `✓ <b>${esc(f.domaine)}</b> est libre.` : f.libre === null ? "La vérification ne répond pas. Réessayez dans un instant." : `<b>${esc(f.domaine)}</b> est déjà pris.${l.length ? " Ceux-ci sont libres :" : " Essayez un autre nom."}`}</p><div class="chips">${l.map((x) => `<button type="button" class="chip">${esc(x.domaine)}</button>`).join("")}</div>`;
+        if (f.libre) o.querySelector(".chip").textContent = "Prendre " + f.domaine;
+        o.querySelectorAll(".chip").forEach((c, i) => (c.onclick = () => titulaire(l[i].domaine)));
+      } catch (e) { if (e.connexion) return ecranConnexion("p/" + p.id); o.textContent = mot(e); }
+      b.disabled = false;
+    };
+  };
+  const titulaire = (nom) => {
+    const C = (id, t, plus = "") => `<label class="lab" for="t_${id}">${t}</label><input class="champ" id="t_${id}" ${plus}>`;
+    z.innerHTML = `<form class="card dom" id="tform"><b class="gros">${esc(nom)}</b><p class="lab" style="margin:0">Ce nom sera <b>à vous</b>. Le registre du .fr demande qui en est le propriétaire.</p>
+      <div class="chips" role="radiogroup" aria-label="Propriétaire"><button type="button" class="chip" data-pro="0" role="radio" aria-checked="true">Un particulier</button><button type="button" class="chip" data-pro="1" role="radio" aria-checked="false">Une entreprise</button></div>
+      <div class="tpro hidden">${C("societe", "Nom de l'entreprise", 'maxlength="80" autocomplete="organization"')}${C("siret", "SIRET (14 chiffres)", 'inputmode="numeric" maxlength="20"')}</div>
+      ${C("prenom", "Prénom", 'autocomplete="given-name" maxlength="60"')}${C("nom", "Nom", 'autocomplete="family-name" maxlength="60"')}${C("email", "E-mail", `type="email" autocomplete="email" maxlength="120" value="${esc(store.get("imagine_email", "") || "")}"`)}${C("tel", "Téléphone", 'type="tel" autocomplete="tel" maxlength="20"')}
+      ${C("adresse", "Adresse", 'autocomplete="address-line1" maxlength="80"')}${C("cp", "Code postal", 'inputmode="numeric" autocomplete="postal-code" maxlength="5"')}${C("ville", "Ville", 'autocomplete="address-level2" maxlength="60"')}
+      <div class="tpart">${C("naissance", "Date de naissance", 'type="date" autocomplete="bday"')}${C("naissance_ville", "Ville de naissance", 'maxlength="60"')}${C("naissance_cp", "Code postal de naissance", 'inputmode="numeric" maxlength="5"')}</div>
+      <label class="coche"><input type="checkbox" id="t_ok"><span>Ces informations sont exactes et peuvent être transmises à OVH et au registre du .fr. Je demande l'achat dès le paiement : un nom de domaine acheté ne peut pas être remboursé.</span></label>
+      <p class="err hidden" id="terr" role="alert"></p><button class="go" id="tok">Réserver ${esc(nom)}</button><button type="button" class="link" id="tnon" style="margin:0">Choisir un autre nom</button></form>`;
+    let pro = false;
+    z.querySelectorAll("[data-pro]").forEach((b) => (b.onclick = () => { pro = b.dataset.pro === "1"; z.querySelectorAll("[data-pro]").forEach((x) => x.setAttribute("aria-checked", x === b)); $(".tpro").classList.toggle("hidden", !pro); $(".tpart").classList.toggle("hidden", pro); }));
+    $("#tnon").onclick = () => choisir();
+    $("#tform").onsubmit = async (e) => {
+      e.preventDefault(); const b = $("#tok"), er = $("#terr"), t = { pro }; er.classList.add("hidden"); b.disabled = true; b.textContent = "Réservation…";
+      z.querySelectorAll("input[id^=t_]").forEach((i) => { if (i.type !== "checkbox") t[i.id.slice(2)] = i.value; });
+      try { d = (await nomDomaine({ action: "choisir", id: p.id, domaine: nom, titulaire: t, accord: $("#t_ok").checked })).domaine; if (z.isConnected) { affiche(); z.scrollIntoView({ block: "center", behavior: "smooth" }); } }
+      catch (x) { if (x.connexion) return ecranConnexion("p/" + p.id); er.textContent = mot(x); er.classList.remove("hidden"); b.disabled = false; b.textContent = "Réserver " + nom; }
+    };
+    z.scrollIntoView({ block: "start", behavior: "smooth" });
+  };
+  affiche();
+  if (d?.etat === "actif" && actif) actif(d.domaine);
 }
 
 /* Ce que les visiteurs publient : le propriétaire peut supprimer ou exclure */
