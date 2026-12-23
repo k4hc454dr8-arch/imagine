@@ -102,6 +102,10 @@ nav.bar button[aria-current=page]{font-weight:700;color:var(--accentText)}
 .offre{position:relative;z-index:1;display:inline-block;margin:12px 0 0;padding:6px 12px;border-radius:14px;font-size:13px;font-weight:700;color:#3a1c00;background:linear-gradient(180deg,color-mix(in srgb,var(--or) 60%,#fff),var(--or));box-shadow:0 3px 0 var(--or2),0 6px 10px var(--ombre)}.offre:empty{display:none}
 .prix{padding:18px 0 10px}.prix p.t{margin:0 20px;font-size:13px;font-weight:600;color:var(--muted)}.deux{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:0 20px}.deux .card{margin:12px 0 0;gap:6px;font-size:13px;line-height:1.45}.deux b{font-family:var(--head);font-size:24px}.card.fort{border-color:var(--accent);border-width:2px}
 .avant{margin:0;padding-left:20px;font-size:14px;line-height:1.6;color:var(--text)}.tarif,.foot .tarif{margin:0;font-size:14px;line-height:1.5;text-align:left;color:var(--text)}.tarif b{font-family:var(--head);font-size:24px}
+.mailok{align-items:center;text-align:center;gap:14px;padding:26px 20px}.mailok h1{font-size:28px;line-height:1.15;outline:none}.mailok p{margin:0;font-size:16px;line-height:1.45;overflow-wrap:anywhere}.mailok .petit{font-size:14px;color:var(--muted)}
+.mailok ol{margin:0;padding:0;list-style:none;counter-reset:n;display:flex;flex-direction:column;gap:12px;text-align:left;font-size:15px;align-self:stretch}.mailok li{counter-increment:n;display:block;position:relative;padding:4px 0 4px 40px}.mailok li::before{content:counter(n);position:absolute;left:0;top:0;width:28px;height:28px;border-radius:14px;text-align:center;line-height:28px;font-size:13px;font-weight:700;color:#3a1c00;background:radial-gradient(circle at 32% 26%,#fff3c4,var(--or) 45%,var(--or2))}
+.mailok .go{align-self:stretch;text-decoration:none}.mailok .err{align-self:stretch}.env{width:92px;height:92px;border-radius:28px;display:flex;align-items:center;justify-content:center;color:#3a1c00;background:radial-gradient(circle at 32% 24%,#fff3c4,var(--or) 48%,var(--or2));box-shadow:inset 0 -5px 8px rgba(120,50,0,.28),0 6px 0 var(--or2),0 16px 24px var(--ombre);animation:flotte 2.4s ease-in-out infinite alternate}
+.link:disabled{color:var(--muted);cursor:default}
 .quest{border:1px solid var(--border)}.quest b{font-size:16px;line-height:1.35}.chip[aria-pressed=false]{opacity:1}
 .msg summary{min-height:40px;display:flex;align-items:center;gap:6px;cursor:pointer;font-size:14px}.pub{border-top:1px solid var(--border);padding:10px 0;display:flex;flex-direction:column;gap:8px}.pub p,.foot .pub p{margin:0;font-size:14px;text-align:left;color:var(--text);overflow-wrap:anywhere}
 .toast{position:fixed;left:16px;right:16px;bottom:calc(92px + env(safe-area-inset-bottom));z-index:30;margin:0 auto;max-width:420px;padding:12px 16px;border-radius:14px;background:var(--text);color:var(--bg);text-align:center;font-size:14px}
@@ -718,6 +722,30 @@ function ecranProjets() {
   document.querySelectorAll(".item").forEach((b) => b.onclick = () => (location.hash = "#p/" + b.dataset.id));
 }
 
+const envoieLien = (email) => auth("otp?redirect_to=" + encodeURIComponent(ICI), { email, create_user: true });
+const texteErreurLien = (e) => e.code === 429 ? "Trop de demandes. Réessayez dans quelques minutes." : "L'e-mail n'a pas pu être envoyé. Réessayez plus tard.";
+/* Après l'envoi : on dit clairement d'aller voir ses e-mails */
+function ecranMail(email) {
+  const v = ++tour, dom = email.split("@")[1].toLowerCase();
+  const boites = [[/^(gmail|googlemail)\./, "Gmail", "https://mail.google.com/"], [/^(outlook|hotmail|live|msn)\./, "Outlook", "https://outlook.live.com/mail/"], [/^(yahoo|ymail)\./, "Yahoo Mail", "https://mail.yahoo.com/"], [/^(icloud|me|mac)\./, "iCloud Mail", "https://www.icloud.com/mail"], [/^orange\.|^wanadoo\./, "Orange Mail", "https://mail.orange.fr/"], [/^free\./, "Free Mail", "https://zimbra.free.fr/"], [/^laposte\./, "La Poste Mail", "https://www.laposte.net/"], [/^sfr\./, "SFR Mail", "https://webmail.sfr.fr/"]];
+  const b = boites.find((x) => x[0].test(dom));
+  $("#view").innerHTML = `
+  <div class="card mailok" role="status"><div class="env"><svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M4 7.5l8 6 8-6"/></svg></div>
+  <h1 tabindex="-1" id="mt">Allez vite voir vos e-mails !</h1>
+  <p>Votre lien de connexion est parti à<br><b>${esc(email)}</b></p>
+  <ol><li>Ouvrez l'e-mail d'<b>Imagine</b></li><li>Touchez le <b>lien</b> dedans, une seule fois</li><li>Vous revenez ici, déjà connecté</li></ol>
+  ${b ? `<a class="go" href="${b[2]}" target="_blank" rel="noopener">Ouvrir ${b[1]}</a>` : ""}
+  <p class="petit">Rien reçu ? Regardez dans les <b>indésirables</b> (spam).</p>
+  <p class="err hidden" id="merr" role="alert"></p></div>
+  <div class="foot"><button class="link" id="renvoi" type="button" disabled></button><button class="link" id="autre" type="button">Changer d'adresse</button></div>`;
+  scrollTo(0, 0); $("#mt").focus({ preventScroll: true });
+  const compte = (n) => { const x = $("#renvoi"); if (!x || v !== tour) return; x.disabled = n > 0; x.textContent = n > 0 ? `Renvoyer l'e-mail dans ${n} s` : "Renvoyer l'e-mail"; if (n > 0) setTimeout(() => compte(n - 1), 1000); };
+  compte(60);
+  $("#renvoi").onclick = async () => { $("#renvoi").disabled = true; $("#renvoi").textContent = "Envoi en cours…"; $("#merr").classList.add("hidden");
+    try { await envoieLien(email); toast("Nouvel e-mail envoyé. Utilisez le plus récent."); compte(60); }
+    catch (e) { const m = $("#merr"); if (!m) return; m.textContent = texteErreurLien(e); m.classList.remove("hidden"); compte(30); } };
+  $("#autre").onclick = () => ecranCompte("", !!store.get("imagine_suite", null));
+}
 function ecranCompte(msg, avant) {
   setNav("compte");
   const co = store.get("imagine_session", null);
@@ -746,9 +774,9 @@ function ecranCompte(msg, avant) {
   $("#envoi").onclick = async () => {
     const email = $("#em").value.trim();
     if (!/^\S+@\S+\.\S+$/.test(email)) return dit("Écrivez une adresse e-mail valide.");
-    $("#envoi").disabled = true; dit("Envoi…");
-    try { await auth("otp?redirect_to=" + encodeURIComponent(ICI), { email, create_user: true }); dit("C'est envoyé. Ouvrez l'e-mail sur ce téléphone et touchez le lien. Pensez à regarder dans les indésirables."); }
-    catch (e) { $("#envoi").disabled = false; dit(e.code === 429 ? "Trop de demandes. Réessayez dans quelques minutes." : "L'e-mail n'a pas pu être envoyé. Réessayez plus tard."); }
+    $("#envoi").disabled = true; $("#envoi").textContent = "Envoi en cours…"; dit("");
+    try { await envoieLien(email); ecranMail(email); }
+    catch (e) { if (!$("#envoi")) return; $("#envoi").disabled = false; $("#envoi").textContent = "Recevoir mon lien"; dit(texteErreurLien(e)); }
   };
 }
 
