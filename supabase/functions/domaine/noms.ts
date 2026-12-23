@@ -17,6 +17,6 @@ export async function chercher(texte: string) {
   const essai = async (d: string) => ({ domaine: d, libre: await libre(d) });
   const premiers = await Promise.all([essai(nom + ".fr"), essai(nom + ".com")]);
   if (premiers[0].libre !== false) return { nom, resultats: premiers, idees: [] };
-  const idees = await Promise.all([nom.replace(/-/g, ""), "mon-" + nom, nom + "-officiel", "chez-" + nom].filter((x, i, l) => x !== nom && l.indexOf(x) === i).map((x) => essai(x + ".fr")));
+  const idees = await Promise.all([nom.replace(/-/g, ""), "mon-" + nom, "atelier-" + nom, "chez-" + nom].filter((x, i, l) => x !== nom && l.indexOf(x) === i).map((x) => essai(x + ".fr")));
   return { nom, resultats: premiers, idees: idees.filter((x) => x.libre) };
 }
