@@ -66,7 +66,7 @@ async function avancer(d: Ligne) {
     } else if (d.etat === "commande") {
       const st = await ovh("GET", `/me/order/${d.commande_ovh}/status`);
       if (st === "delivered") await maj(d.id, { etat: "livre", note: null });
-      else if (["cancelled", "cancelling", "notPaid", "documentsRequested"].includes(st)) await maj(d.id, { etat: "a_verifier", note: "Commande OVH : " + st });
+      else if (["cancelled", "cancelling", "documentsRequested"].includes(st) || (st === "notPaid" && Date.parse(d.maj) < Date.now() - 3600000)) await maj(d.id, { etat: "a_verifier", note: "Commande OVH : " + st });
     } else if (d.etat === "livre") {
       const zone = (await cf("GET", "/zones?name=" + d.domaine))[0] ?? await cf("POST", "/zones", { name: d.domaine, type: "full", account: { id: (await cf("GET", "/accounts"))[0].id } });
       await maj(d.id, { zone_cf: zone.id });
@@ -143,9 +143,11 @@ Deno.serve(async (req) => {
       if (!data?.valeur?.jeton || data.valeur.jeton !== b.jeton) return json({ erreur: "Interdit." }, 403);
       if (b.action === "installer") return json(await installer().catch((e) => ({ erreur: e.message })));
       if (b.action === "avancer") {
-        const { data: l } = await db.from("domaines").select("*").in("etat", ["choisi", "commande", "livre", "dns"]).order("maj").limit(5);
-        for (const d of l ?? []) await avancer(d);
-        return json({ ok: true, n: l?.length ?? 0 });
+        const { data: l1 } = await db.from("domaines").select("*").in("etat", ["commande", "livre", "dns"]).order("maj").limit(5);
+        const { data: l2 } = await db.from("domaines").select("*,projects!inner(abonnement)").eq("etat", "choisi").not("projects.abonnement", "is", null).order("maj").limit(5);
+        const l = [...(l1 ?? []), ...(l2 ?? [])];
+        for (const d of l) await avancer(d);
+        return json({ ok: true, n: l.length });
       }
       if (!/^[a-z0-9-]+\.(fr|com)$/.test(b.domaine ?? "")) return json({ erreur: "Interdit." }, 403);
       if (b.quoi === "cloudflare") return json(await essaiCloudflare());
@@ -171,7 +173,7 @@ Deno.serve(async (req) => {
       const h = new Date(Date.now() - 86400000).toISOString();
       const { count } = await db.from("journal").select("id", { count: "exact", head: true }).eq("action", "domaine").eq("user_id", u.user.id).gte("created_at", h);
       if ((count ?? 0) >= 8) return json({ erreur: "Trop d'essais aujourd'hui. Réessayez demain." }, 429);
-      await db.from("journal").insert({ action: "domaine", user_id: u.user.id, project_id: p.id });
+      await db.from("journal").insert({ action: "domaine", user_id: u.user.id, project_id: p.id, ip_hash: "" }).throwOnError();
       const { data: autre } = await db.from("domaines").select("id,projet,etat,maj,projects(abonnement)").eq("domaine", domaine).neq("projet", p.id).maybeSingle();
       // deno-lint-ignore no-explicit-any
       if (autre) { if (autre.etat !== "choisi" || (autre as any).projects?.abonnement || Date.parse(autre.maj) > Date.now() - 2 * 86400000) return json({ erreur: "Ce nom vient d'être choisi par quelqu'un d'autre." }, 409); await db.from("domaines").delete().eq("id", autre.id); }
