@@ -108,7 +108,7 @@ nav.bar button[aria-current=page]{font-weight:700;color:var(--accentText)}
 .link:disabled{color:var(--muted);cursor:default}
 .auto{margin:0;font-size:13px;font-weight:600;color:var(--muted);position:relative;padding-bottom:9px}.auto::after{content:"";position:absolute;left:0;bottom:0;height:4px;width:0;border-radius:2px;background:linear-gradient(90deg,var(--or),var(--haut))}.auto.part{color:var(--accentText)}.auto.part::after{width:100%;transition:width 2s linear}
 .libre{display:flex;gap:8px;align-items:center}.libre .champ{min-width:0}.cours{margin:18px 20px 0;width:calc(100% - 40px);border-color:var(--accent)}.cours span{min-width:0}.cours small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.disc>b{font-size:16px}.disc .fil{padding:0}.disc .bul{font-size:14.5px}.disc .mic,.libre .mic{width:46px;height:46px;border-radius:14px}.disc .send,.libre .send{width:46px;height:46px}.libre{align-items:flex-end}.libre textarea.champ{flex:1;min-height:48px;height:48px;max-height:180px;padding:12px 14px;line-height:1.4;resize:none}
+.libre textarea::placeholder{white-space:nowrap}.chip.autre{border-style:dashed;color:var(--muted)}.disc>b{font-size:16px}.disc .fil{padding:0}.disc .bul{font-size:14.5px}.disc .mic,.libre .mic{width:46px;height:46px;border-radius:14px}.disc .send,.libre .send{width:46px;height:46px}.libre{align-items:flex-end}.libre textarea.champ{flex:1;min-height:48px;height:48px;max-height:180px;padding:12px 14px;line-height:1.4;resize:none}
 .disc .chip{height:auto;min-height:44px;padding:8px 14px;border-radius:22px;font-size:14px;text-align:left}
 .plan{border:2px dashed var(--accent);border-radius:16px;padding:12px;display:flex;flex-direction:column;gap:8px}.plan ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:6px}.plan li{display:flex;gap:8px;align-items:flex-start;font-size:14px;line-height:1.4}.plan li span{flex:1;overflow-wrap:anywhere}.plan li::before{content:"✓";color:var(--accentText);font-weight:700}.plan li button{border:0;background:none;color:var(--muted);font-size:20px;line-height:1;min-width:36px;min-height:32px}
 .photos{display:flex;gap:10px;overflow-x:auto;padding:4px 2px 8px}.photos figure{position:relative;margin:0;flex:none}.photos img{width:72px;height:72px;object-fit:cover;border-radius:14px;display:block;box-shadow:0 3px 0 var(--sol)}.photos b{position:absolute;left:4px;bottom:4px;min-width:20px;height:20px;border-radius:10px;background:var(--or);color:#3a1c00;font-size:12px;line-height:20px;text-align:center}.photos figure button{position:absolute;right:-4px;top:-4px;width:26px;height:26px;border-radius:13px;border:0;background:var(--text);color:var(--bg);font-size:16px;line-height:1}.photos .envoi{flex:none;align-self:center;font-size:13px;font-weight:600;color:var(--accentText)}
@@ -384,7 +384,7 @@ function ecranCreer(msg) {
   <div class="how">
     <p class="t">Comment ça marche</p>
     <div class="stp"><span class="num">1</span>Vous écrivez ou dictez votre idée</div>
-    <div class="stp"><span class="num">2</span>L'IA en discute avec vous, jusqu'à ce que tout soit au point</div>
+    <div class="stp"><span class="num">2</span>L'IA vous pose 30 à 50 questions simples, pour tout mettre au point</div>
     <div class="stp"><span class="num">3</span>Elle crée votre projet, vous voyez l'aperçu</div>
     <div class="stp"><span class="num">4</span>Vous validez : c'est en ligne</div>
   </div>
@@ -464,6 +464,7 @@ const listePhotos = (l) => l.length ? "\n\nPhotos de la personne :\n" + l.map((p
 /* ---------- Baguette magique : une discussion pour trouver son projet ---------- */
 const DEPART = { mot: "Je vais vous poser quelques questions. Touchez une ou plusieurs réponses, ou écrivez la vôtre.", question: "Qu'est-ce qui vous amène ?", choix: ["Mon commerce ou mon métier", "Une passion ou un loisir", "Une association ou un groupe", "Gagner du temps au quotidien", "Un événement à organiser", "Je cherche une idée"], plusieurs: true };
 let magie = store.get("imagine_baguette", null) || { fil: [], q: DEPART };
+const AUTRE = "Choisissez pour moi", VISE = 40; // un entretien fait 30 à 50 questions
 const gardeMagie = () => store.set("imagine_baguette", magie);
 function ecranBaguette(erreur) {
   if (!connecte()) return ecranConnexion("baguette");
@@ -471,26 +472,28 @@ function ecranBaguette(erreur) {
   const v = tour, f = magie.fin;
   if (!magie.q && !f) { if (magie.fil.length) return suiteBaguette(v, magie.fil, magie.finir, null); magie = { fil: [], q: DEPART }; }
   const q = magie.q;
-  const fil = magie.fil.map((x) => `<div class="bul ia">${esc(x.question)}</div><div class="bul moi">${esc(x.reponse)}</div>`).join("");
+  const fil = (magie.fil.length > 4 && !magie.tout ? `<button type="button" class="link" id="voirtout" style="margin:0">Voir mes ${magie.fil.length - 3} réponses précédentes</button>` : "") + (magie.fil.length > 4 && !magie.tout ? magie.fil.slice(-3) : magie.fil).map((x) => `<div class="bul ia">${esc(x.question)}</div><div class="bul moi">${esc(x.reponse)}</div>`).join("");
   $("#view").innerHTML = `
   <div class="top" style="padding-top:12px"><div class="row" style="justify-content:space-between"><button class="round" id="back" aria-label="Retour">${IC.back}</button>${magie.fil.length ? '<button class="link" id="zero" type="button" style="margin:0">Recommencer</button>' : ""}</div>
   <p class="kicker" style="margin-top:12px">Baguette magique</p><h1 style="font-size:28px">${f ? "Votre projet est au point" : "Préparons votre projet"}</h1></div>
+  ${f || !magie.fil.length ? "" : avancee(magie.fil.length)}
   <div class="fil">${fil}${f ? `<div class="bul ia">Voici votre projet. Relisez-le bien et corrigez ce que vous voulez : la création se lance une seule fois, quand tout est au point.</div>` : q ? `${q.mot ? `<div class="bul ia">${esc(q.mot)}</div>` : ""}<div class="bul ia forte" id="quest">${esc(q.question)}</div>` : ""}</div>
-  ${f ? `<div class="card"><label class="lab" for="proj">${esc(f.titre || "Votre projet")}</label><textarea id="proj" rows="14" maxlength="3500">${esc(f.projet)}</textarea>
+  ${f ? `<div class="card"><label class="lab" for="proj">${esc(f.titre || "Votre projet")}</label><textarea id="proj" rows="14" maxlength="10000">${esc(f.projet)}</textarea>
   <div class="photos hidden" id="bande"></div><button type="button" class="pill" id="addph">${IC.photo} Ajouter mes photos</button></div>
   <div class="foot"><button class="go" id="cree" type="button">Lancer la création ${IC.arrow}</button><button class="link" id="affine" type="button">Continuer la discussion</button></div>`
-  : q ? `<div class="card" role="group" aria-labelledby="quest"><div class="chips grand">${q.choix.map((c) => `<button type="button" class="chip" aria-pressed="false">${esc(c)}</button>`).join("")}</div>
+  : q ? `<div class="card" role="group" aria-labelledby="quest"><div class="chips grand">${[...q.choix, ...(magie.fil.length ? [AUTRE] : [])].map((c) => `<button type="button" class="chip ${c === AUTRE ? "autre" : ""}" aria-pressed="false">${esc(c)}</button>`).join("")}</div>
   <p class="auto" id="auto" role="status">${q.plusieurs ? "Touchez une ou plusieurs réponses : ça part tout seul." : "Touchez votre réponse : ça part tout seul."}</p>
   <div class="photos hidden" id="bande"></div>
   <div class="libre"><button type="button" class="mic" id="addph" aria-label="Ajouter mes photos">${IC.photo}</button><textarea class="champ" id="libre" rows="1" maxlength="2000" placeholder="${esc(q.exemple ? "Ex. : " + q.exemple : "Ou écrivez votre réponse")}" aria-label="Votre réponse"></textarea><button class="send hidden" id="suite" type="button" aria-label="Envoyer ma réponse">${IC.send}</button></div>
   <p class="err ${erreur ? "" : "hidden"}" id="errbox" role="alert">${esc(erreur || "")}</p></div>
-  ${magie.fil.length ? `<div class="foot">${magie.fil.length >= 2 ? '<button class="link" id="finir" type="button">J\'ai assez répondu, proposez mon projet</button>' : ""}${magie.fil.at(-1).q ? '<button class="link" id="corrige" type="button">Changer ma dernière réponse</button>' : ""}</div>` : ""}` : ""}`;
+  ${magie.fil.length ? `<div class="foot">${magie.fil.length >= 2 ? '<button class="link" id="finir" type="button">J\'ai assez répondu, rédigez mon projet</button>' : ""}${magie.fil.at(-1).q ? '<button class="link" id="corrige" type="button">Changer ma dernière réponse</button>' : ""}</div>` : ""}` : ""}`;
   $("#back").onclick = () => (location.hash = "");
+  if ($("#voirtout")) $("#voirtout").onclick = () => { magie.tout = true; ecranBaguette(); };
   if ($("#zero")) $("#zero").onclick = () => { magie = { fil: [], q: DEPART }; gardeMagie(); ecranBaguette(); scrollTo(0, 0); };
   const bande = bandePhotos($("#bande"), $("#addph"), {}, f ? null : (n) => { annule(); const l = $("#libre"); l.value = (l.value ? l.value + "\n" : "") + n.map(([k, d]) => `Photo ${k} : ${d}`).join("\n"); l.dispatchEvent(new Event("input")); });
   if (f) {
     $("#proj").oninput = () => { f.projet = $("#proj").value; gardeMagie(); };
-    $("#cree").onclick = async () => { let t = $("#proj").value.trim(); if (t.length < 10) return; $("#cree").disabled = true; await bande.pret; if (v !== tour) return; const lp = listePhotos(bande.l); t = t.slice(0, 3990 - lp.length) + lp; kind = f.type; magie = { fil: [], q: DEPART }; gardeMagie(); brouillon = t; store.set("imagine_brouillon", t); ecranConstruction(t); };
+    $("#cree").onclick = async () => { let t = $("#proj").value.trim(); if (t.length < 10) return; $("#cree").disabled = true; await bande.pret; if (v !== tour) return; const lp = listePhotos(bande.l); t = t.slice(0, 11900 - lp.length) + lp; kind = f.type; magie = { fil: [], q: DEPART }; gardeMagie(); brouillon = t; store.set("imagine_brouillon", t); ecranConstruction(t); };
     $("#affine").onclick = () => { magie.fin = null; magie.q = { mot: "", question: "Qu'est-ce que vous aimeriez changer ou ajouter ?", choix: ["Ajouter une fonction", "Changer le style", "Viser d'autres personnes", "Faire plus simple"], plusieurs: true }; gardeMagie(); ecranBaguette(); };
     return;
   }
@@ -502,6 +505,7 @@ function ecranBaguette(erreur) {
     c.setAttribute("aria-pressed", c.getAttribute("aria-pressed") !== "true");
     annule();
     if (!document.querySelector('.chips.grand .chip[aria-pressed="true"]')) return;
+    if (c.textContent === AUTRE) { document.querySelectorAll(".chips.grand .chip").forEach((x) => x.setAttribute("aria-pressed", x === c)); depart = setTimeout(() => avance(false), 180); return; }
     if (!q.plusieurs) { depart = setTimeout(() => avance(false), 180); return; }
     const a = $("#auto"); a.textContent = "Envoi… touchez une autre réponse pour l'ajouter."; void a.offsetWidth; a.classList.add("part");
     depart = setTimeout(() => avance(false), 2000);
@@ -511,28 +515,34 @@ function ecranBaguette(erreur) {
     const rep = [...[...document.querySelectorAll('.chips.grand .chip[aria-pressed="true"]')].map((x) => x.textContent), $("#libre").value.trim()].filter(Boolean).join(", ");
     if (!rep && !finir) { const e = $("#errbox"); e.textContent = "Touchez au moins une réponse, ou écrivez la vôtre."; e.classList.remove("hidden"); return; }
     parti = true;
-    const avant = JSON.parse(JSON.stringify(magie));
+    const avant = JSON.parse(JSON.stringify(magie)), reste = magie.file || [];
+    // Les questions arrivent par groupes : tant qu'il en reste, la suivante s'affiche sans attendre
+    if (rep && !finir && reste.length) {
+      magie = { ...magie, fil: [...magie.fil, { question: q.question, reponse: rep, q }], q: reste[0], file: reste.slice(1) }; gardeMagie(); ecranBaguette();
+      $("#quest").scrollIntoView({ block: "center", behavior: "smooth" }); return;
+    }
     suiteBaguette(v, rep ? [...magie.fil, { question: q.question, reponse: rep, q }] : magie.fil, finir, avant);
   };
   $("#suite").onclick = () => avance(false);
   $("#libre").onfocus = annule;
   $("#libre").oninput = () => { annule(); const l = $("#libre"); l.style.height = "auto"; l.style.height = Math.min(l.scrollHeight + 2, 180) + "px"; $("#suite").classList.toggle("hidden", !l.value.trim()); };
-  if ($("#corrige")) $("#corrige").onclick = () => { annule(); const d = magie.fil.at(-1); magie = { fil: magie.fil.slice(0, -1), q: d.q }; gardeMagie(); ecranBaguette(); $("#quest").scrollIntoView({ block: "center", behavior: "smooth" }); };
+  if ($("#corrige")) $("#corrige").onclick = () => { annule(); const d = magie.fil.at(-1); magie = { ...magie, fil: magie.fil.slice(0, -1), q: d.q, file: [magie.q, ...(magie.file || [])] }; gardeMagie(); ecranBaguette(); $("#quest").scrollIntoView({ block: "center", behavior: "smooth" }); };
   if ($("#finir")) $("#finir").onclick = () => avance(true);
 }
 
+const avancee = (n) => { const p = Math.min(97, Math.round(n / Math.max(VISE, n + 3) * 100)); return `<div class="prog" style="margin-top:14px"><div class="l"><span>${esc(magie.theme || "Votre projet")}</span><b>${n} réponse${n > 1 ? "s" : ""} · 30 à 50 en tout</b></div><div class="track" role="progressbar" aria-label="Avancement des questions" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p}"><div class="fill" style="width:${p}%"></div></div></div>`; };
 /* Envoie la discussion à l'IA et affiche la question suivante */
 async function suiteBaguette(v, fil, finir, avant) {
-  magie = { fil, q: null, finir: !!finir }; gardeMagie();
-  $("#view").innerHTML = `<div class="top"><p class="kicker">Baguette magique</p><h1 style="font-size:28px">Préparons votre projet</h1></div><div class="fil">${fil.map((x) => `<div class="bul ia">${esc(x.question)}</div><div class="bul moi">${esc(x.reponse)}</div>`).join("")}<div class="bul ia pense" role="status">${finir ? "Je rédige votre projet…" : "Je réfléchis…"}</div></div>`;
+  magie = { fil, q: null, finir: !!finir, theme: magie.theme }; gardeMagie();
+  $("#view").innerHTML = `<div class="top"><p class="kicker">Baguette magique</p><h1 style="font-size:28px">Préparons votre projet</h1></div>${avancee(fil.length)}<div class="fil">${fil.slice(-3).map((x) => `<div class="bul ia">${esc(x.question)}</div><div class="bul moi">${esc(x.reponse)}</div>`).join("")}<div class="bul ia pense" role="status">${finir ? "Je rédige votre projet complet, avec tous les détails…" : fil.length > 1 ? "Je relis vos réponses et je prépare la suite…" : "Je réfléchis…"}</div></div>`;
   $(".pense").scrollIntoView({ block: "center", behavior: "smooth" });
-  let d; try { d = await appelIA({ action: "baguette", fil: fil.map((x) => ({ question: x.question, reponse: x.reponse })), finir }, 50000); } catch { d = { erreur: "Connexion coupée. Réessayez." }; }
+  let d; try { d = await appelIA({ action: "baguette", fil: fil.map((x) => ({ question: x.question, reponse: x.reponse })), finir }, 110000); } catch { d = { erreur: "Connexion coupée. Réessayez." }; }
   if (v !== tour) return;
   if (d.erreur) {
     const der = fil.at(-1); magie = avant || { fil: fil.slice(0, -1), q: der.q || { ...DEPART, question: der.question } }; gardeMagie();
     return d.connexion ? ecranConnexion("baguette") : d.payer ? ecranOffre(d.erreur) : ecranBaguette(d.erreur);
   }
-  magie = d.fini ? { fil, q: null, fin: d } : { fil, q: d };
+  magie = d.fini ? { fil, q: null, fin: d } : { fil, theme: d.theme, q: { ...d.questions[0], mot: d.mot }, file: d.questions.slice(1) };
   gardeMagie(); ecranBaguette();
   (magie.fin ? $(".fil .bul:last-child") : $("#quest")).scrollIntoView({ block: "center", behavior: "smooth" });
 }
@@ -620,7 +630,7 @@ async function ecranApercu(id, msg) {
     <div id="dplan"></div>
     <div class="photos hidden" id="bande"></div>
     <p class="listen hidden" id="etat" role="status"></p>
-    <div class="libre"><button type="button" class="mic" id="addph" aria-label="Ajouter mes photos">${IC.photo}</button><textarea class="champ" id="chg" rows="1" maxlength="1200" placeholder="Votre message" aria-label="Votre message"></textarea><button type="button" class="mic" id="mic" aria-label="Dicter" aria-pressed="false">${IC.mic}</button><button type="button" class="send" id="send" aria-label="Envoyer">${IC.send}</button></div>
+    <div class="libre"><button type="button" class="mic" id="addph" aria-label="Ajouter mes photos">${IC.photo}</button><textarea class="champ" id="chg" rows="1" maxlength="1200" placeholder="Message" aria-label="Votre message"></textarea><button type="button" class="mic" id="mic" aria-label="Dicter" aria-pressed="false">${IC.mic}</button><button type="button" class="send" id="send" aria-label="Envoyer">${IC.send}</button></div>
     <button class="link hidden" id="annuler" type="button" style="margin:0">Revenir à la version d'avant</button>
   </section>
   <div class="foot" id="ligne"></div>` : ""}`;

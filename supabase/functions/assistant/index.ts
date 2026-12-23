@@ -91,16 +91,19 @@ Deno.serve(async (req) => {
 
     // Baguette magique : une question à la fois, puis la description du projet
     if (b.action === "baguette") {
-      const fil = (Array.isArray(b.fil) ? b.fil : []).slice(0, 20).map((x: { question?: string; reponse?: string }) => ({ q: String(x?.question ?? "").slice(0, 300), r: String(x?.reponse ?? "").slice(0, 2500) })).filter((x: { r: string }) => x.r);
+      const fil = (Array.isArray(b.fil) ? b.fil : []).slice(0, 60).map((x: { question?: string; reponse?: string }) => ({ q: String(x?.question ?? "").slice(0, 300), r: String(x?.reponse ?? "").slice(0, 2500) })).filter((x: { r: string }) => x.r);
       if (!fil.length) return json({ erreur: "Choisissez au moins une réponse." }, 400);
       const a = await autorise(user.id, "baguette", h);
       if (!a.ok) return json({ erreur: a.erreur, payer: a.payer }, 402);
-      const finir = b.finir === true || fil.length >= 15, ph = await photosDe(user.id, null);
-      const { texte } = await claude(await consigne("baguette"), `La discussion jusqu'ici :\n${fil.map((x: { q: string; r: string }) => `Question : ${x.q}\nRéponse : ${x.r}`).join("\n\n")}\n\n${decritPhotos(ph)}\n\n${finir ? "La personne veut terminer maintenant : donne la fin, avec ce que tu sais." : `C'était la réponse ${fil.length}. Continue.`}`, 5000, 45000, null);
+      const finir = b.finir === true || fil.length >= 50, ph = await photosDe(user.id, null);
+      const { texte } = await claude(await consigne("baguette"), `La discussion jusqu'ici :\n${fil.map((x: { q: string; r: string }) => `Question : ${x.q}\nRéponse : ${x.r}`).join("\n\n")}\n\n${decritPhotos(ph)}\n\n${finir ? "La personne veut terminer maintenant : donne la fin, avec ce que tu sais." : `Questions déjà posées : ${fil.length}. ${fil.length < 30 ? "Prépare le groupe suivant." : "Continue si des points importants manquent encore, sinon termine."}`}`, 9000, 100000, null);
       const j = objetJson(texte);
-      if (j.fini && j.projet) return json({ fini: true, titre: String(j.titre ?? "").slice(0, 80), type: j.type === "appli" ? "appli" : "site", projet: String(j.projet).slice(0, 3500) });
-      if (!j.question) throw new Error("réponse illisible : " + texte.slice(0, 200));
-      return json({ mot: String(j.mot ?? "").slice(0, 300), question: String(j.question).slice(0, 250), choix: liste(j.choix, 6, 90), plusieurs: j.plusieurs !== false, exemple: String(j.exemple ?? "").slice(0, 160) });
+      if (j.fini && j.projet) return json({ fini: true, titre: String(j.titre ?? "").slice(0, 80), type: j.type === "appli" ? "appli" : "site", projet: String(j.projet).slice(0, 10000) });
+      const questions = (Array.isArray(j.questions) ? j.questions : []).slice(0, 6)
+        .map((q: { question?: string; choix?: unknown; plusieurs?: boolean; exemple?: string }) => ({ question: String(q?.question ?? "").slice(0, 250), choix: liste(q?.choix, 6, 90), plusieurs: q?.plusieurs !== false, exemple: String(q?.exemple ?? "").slice(0, 160) }))
+        .filter((q: { question: string }) => q.question);
+      if (!questions.length) throw new Error("réponse illisible : " + texte.slice(0, 200));
+      return json({ theme: String(j.theme ?? "").slice(0, 60), mot: String(j.mot ?? "").slice(0, 500), questions });
     }
 
     // Discussion avant de modifier un projet : l'IA comprend, questionne et tient la liste des changements

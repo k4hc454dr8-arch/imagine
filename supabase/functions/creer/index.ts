@@ -246,7 +246,7 @@ Deno.serve(async (req) => {
       const idee = String(b.idee || "").trim();
       const kind = b.kind === "appli" ? "appli" : "site";
       if (idee.length < 10) return json({ erreur: "Décrivez votre projet en une ou deux phrases." }, 400);
-      if (idee.length > 4000) return json({ erreur: "Description trop longue (4000 caractères max)." }, 400);
+      if (idee.length > 12000) return json({ erreur: "Description trop longue (12 000 caractères max)." }, 400);
       if (!user) return json(CONNEXION, 401);
       const a = await autorise(user.id, "creer", null, h);
       if (!a.ok) return json({ erreur: a.erreur, payer: a.payer }, 402);
