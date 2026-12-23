@@ -137,8 +137,8 @@ body{background:radial-gradient(120% 60% at 100% 0,var(--bg2),transparent 62%),r
 .track{height:14px;border-radius:7px;box-shadow:inset 0 3px 5px var(--ombre)}.fill{border-radius:7px;background:linear-gradient(180deg,var(--or),var(--haut) 55%,var(--bas));box-shadow:inset 0 2px 0 rgba(255,255,255,.45)}
 .bul.moi{background:linear-gradient(180deg,var(--haut),var(--bas));box-shadow:0 4px 0 var(--bord),0 9px 14px var(--ombre)}.bul.ia{box-shadow:inset 0 1.5px 0 var(--lueur),0 4px 0 var(--sol),0 9px 14px var(--ombre)}.fil{gap:14px}
 .bulle{background:linear-gradient(180deg,var(--fruit),var(--fruit2));color:#fff;box-shadow:0 2px 4px var(--ombre)}
-.magie{position:relative;overflow:hidden;border:0;color:#fff;background:linear-gradient(120deg,var(--fruit2),var(--fruit) 48%,var(--or2) 130%);box-shadow:inset 0 2px 0 rgba(255,255,255,.35),0 5px 0 color-mix(in srgb,var(--fruit2) 72%,#000),0 16px 26px var(--ombre);transition:transform .09s,box-shadow .09s;width:calc(100% - 40px)}
-.magie b,.magie small{color:#fff}.magie svg{width:44px;height:44px;padding:10px;border-radius:14px;color:#3a1c00;background:radial-gradient(circle at 32% 24%,#fff3c4,var(--or) 48%,var(--or2));box-shadow:inset 0 -3px 5px rgba(120,50,0,.3),0 4px 8px rgba(0,0,0,.3)}
+.magie{margin:0;width:52px;height:52px;min-height:0;flex:none;padding:0;border:0;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#3a1c00;background:radial-gradient(circle at 32% 24%,#fff3c4,var(--or) 48%,var(--or2));box-shadow:inset 0 -3px 5px rgba(120,50,0,.28),0 4px 0 var(--or2),0 8px 14px var(--ombre);transition:transform .09s,box-shadow .09s}
+.actions .go{min-width:0;padding:0 8px;font-size:15px;white-space:nowrap}@media (max-width:350px){.actions .go{font-size:14px}.actions .go svg{display:none}}
 nav.bar{background:linear-gradient(180deg,var(--surface),color-mix(in srgb,var(--surface) 75%,var(--bg2)));border-top:0;box-shadow:inset 0 1.5px 0 var(--lueur),0 -8px 24px var(--ombre);border-radius:24px 24px 0 0}
 nav.bar button[aria-current=page] svg{filter:drop-shadow(0 3px 3px var(--ombre));transform:translateY(-1px) scale(1.12)}
 .hero{position:relative}.hero h1,.hero .lead{position:relative;z-index:1}
@@ -355,7 +355,6 @@ function ecranCreer(msg) {
     <p class="lead">Applis, sites, et bientôt musique et clips. Sans rien connaître à la technique.</p>
     <p class="offre" id="offre">${connecte() ? "" : "Votre première création est offerte"}</p>
   </div>
-  <button type="button" class="magie" id="magie">${IC.baguette}<span><b>Baguette magique</b><small>Pas d'idée précise ? Trouvons-la ensemble.</small></span></button>
   <div class="card">
     <label for="idee" class="lab">Écrivez ou dictez votre projet</label>
     <textarea id="idee" rows="4" placeholder="Un site pour mon groupe de rap avec nos dates de concert et une boutique de t-shirts…">${esc(brouillon)}</textarea>
@@ -368,7 +367,7 @@ function ecranCreer(msg) {
       <button type="button" class="chip" disabled>Clip · bientôt</button>
     </div>
     <div class="actions">
-      <button type="button" class="mic" id="mic" aria-label="Dicter" aria-pressed="false">${IC.mic}</button>
+      <button type="button" class="mic" id="mic" aria-label="Dicter" aria-pressed="false">${IC.mic}</button><button type="button" class="magie" id="magie" aria-label="Baguette magique : trouver mon projet avec des questions" title="Baguette magique">${IC.baguette}</button>
       <button type="button" class="go" id="go">Lancer la création ${IC.arrow}</button>
     </div>
   </div>
@@ -379,7 +378,7 @@ function ecranCreer(msg) {
     <div class="stp"><span class="num">3</span>Vous validez : c'est en ligne</div>
   </div>
   <div class="prix"><p class="t">Tarif simple</p>
-    <div class="deux"><div class="card"><b>Offert</b><span>La baguette magique, une création complète avec son aperçu, et 2 changements.</span></div>
+    <div class="deux"><div class="card"><b>Offert</b><span>La baguette magique (le rond doré), une création complète avec son aperçu, et 2 changements.</span></div>
     <div class="card fort"><b>${euros(TARIF.mise_en_ligne)}</b><span>Votre projet en ligne, messages reçus, 30 changements par mois. Puis ${euros(TARIF.mois)} par mois, après ${TARIF.jours_inclus} jours inclus. Arrêt quand vous voulez.</span></div></div></div>`;
   if (connecte()) publier({ action: "droits" }).then((d) => { const o = $("#offre"); if (!o) return; o.textContent = d.admin ? "Compte administrateur : créations illimitées" : d.creations > 0 ? `${d.creations} création${d.creations > 1 ? "s" : ""} disponible${d.creations > 1 ? "s" : ""}` : "Création offerte utilisée"; }).catch(() => {});
   const ta = $("#idee"), etat = $("#etat");
@@ -731,7 +730,7 @@ function ecranMail(email) {
   const b = boites.find((x) => x[0].test(dom));
   $("#view").innerHTML = `
   <div class="card mailok" role="status"><div class="env"><svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M4 7.5l8 6 8-6"/></svg></div>
-  <h1 tabindex="-1" id="mt">Allez vite voir vos e-mails !</h1>
+  <h1 tabindex="-1" id="mt">Allez vite voir <span style="white-space:nowrap">vos e-mails !</span></h1>
   <p>Votre lien de connexion est parti à<br><b>${esc(email)}</b></p>
   <ol><li>Ouvrez l'e-mail d'<b>Imagine</b></li><li>Touchez le <b>lien</b> dedans, une seule fois</li><li>Vous revenez ici, déjà connecté</li></ol>
   ${b ? `<a class="go" href="${b[2]}" target="_blank" rel="noopener">Ouvrir ${b[1]}</a>` : ""}
