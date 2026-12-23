@@ -36,6 +36,15 @@ Deno.serve(async (req) => {
       return json({ html: data.publie_html, titre: data.publie_titre });
     }
 
+    // Quel site afficher pour ce nom de domaine ?
+    if (b.action === "adresse") {
+      let id: string | null = null;
+      if (b.domaine) { const { data } = await db.from("domaines").select("projet").eq("domaine", String(b.domaine).toLowerCase().slice(0, 80)).in("etat", ["dns", "actif"]).maybeSingle(); id = data?.projet ?? null; if (!id) return json({ erreur: "Ce site n'est pas encore en ligne." }, 404); }
+      const q = db.from("projects").select("slug,publie_titre").not("publie_html", "is", null);
+      const { data } = await (id ? q.eq("id", id) : q.eq("slug", String(b.slug || ""))).maybeSingle();
+      return data ? json({ slug: data.slug, titre: data.publie_titre }) : json({ erreur: "Ce site n'est pas en ligne." }, 404);
+    }
+
     if (b.action === "signaler") {
       const motif = String(b.motif || "").trim().slice(0, 1000), slug = String(b.slug || "").slice(0, 40);
       if (motif.length < 5) return json({ erreur: "Expliquez le problème en quelques mots." }, 400);

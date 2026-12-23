@@ -1,12 +1,104 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { chercher } from "./noms.ts";
+import { chercher, libre } from "./noms.ts";
 import { clesPresentes, ovh } from "./ovh.ts";
 import { cf } from "./cloudflare.ts";
+import { SCRIPT } from "./affichage.ts";
 
-// Noms de domaine. Pour l'instant : recherche, et essai à blanc réservé à l'administration (aucun achat possible).
+// Noms de domaine : recherche, choix avant le paiement, puis achat chez OVH et branchement chez Cloudflare.
+// Un achat ne part que si le projet est payé ET que reglages.achat_domaines l'autorise.
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, "Content-Type": "application/json" } });
+
+const PRIX_MAX_HT = 8; // au-delà (nom « premium »), on n'achète pas
+// deno-lint-ignore no-explicit-any
+type Ligne = any;
+const vue = (d: Ligne) => d && ({ domaine: d.domaine, etat: d.etat, note: d.note });
+const maj = async (id: string, v: Record<string, unknown>) => { const { error } = await db.from("domaines").update({ ...v, maj: new Date().toISOString() }).eq("id", id); if (error) throw error; };
+
+// Prépare la commande sans la valider. OVH contrôle ici que le titulaire est accepté.
+async function panier(domaine: string, contact: number) {
+  const c = await ovh("POST", "/order/cart", { ovhSubsidiary: "FR", description: "Imagine " + domaine }), p = "/order/cart/" + c.cartId;
+  await ovh("POST", p + "/assign");
+  const offre = (await ovh("GET", `${p}/domain?domain=${domaine}`)).find((o: Ligne) => o.action === "create" && o.pricingMode === "create-default" && o.orderable);
+  if (!offre) throw new Error("INDISPONIBLE");
+  const it = await ovh("POST", p + "/domain", { domain: domaine, duration: "P1Y" });
+  for (const [label, value] of [["OWNER_CONTACT", "/domain/contact/" + contact], ["OWNER_LEGAL_AGE", "true"]]) await ovh("POST", `${p}/item/${it.itemId}/configuration`, { label, value });
+  const total = (await ovh("GET", p + "/checkout")).prices;
+  if (!(total.withoutTax.value <= PRIX_MAX_HT)) throw new Error("INDISPONIBLE");
+  return { p, ttc: total.withTax.value };
+}
+
+const tel = (t: string) => { const n = t.replace(/[^\d+]/g, "").replace(/^(\+33|0033|0)/, ""); return /^[1-9]\d{8}$/.test(n) ? "+33." + n : ""; };
+// deno-lint-ignore no-explicit-any
+function titulaire(t: any): { contact?: Record<string, unknown>; erreur?: string } {
+  const v = (k: string, n = 80) => String(t?.[k] ?? "").trim().slice(0, n), pro = t?.pro === true;
+  for (const [k, nom] of [["prenom", "le prénom"], ["nom", "le nom"], ["adresse", "l'adresse"], ["ville", "la ville"], ...(pro ? [["societe", "le nom de l'entreprise"]] : [["naissance_ville", "la ville de naissance"]])]) if (!v(k)) return { erreur: `Indiquez ${nom}.` };
+  if (!/^\d{5}$/.test(v("cp"))) return { erreur: "Le code postal doit avoir 5 chiffres." };
+  if (!/^\S+@\S+\.\S+$/.test(v("email", 120))) return { erreur: "Vérifiez l'adresse e-mail." };
+  if (!tel(v("tel"))) return { erreur: "Vérifiez le numéro de téléphone." };
+  const siret = v("siret").replace(/\s/g, "");
+  if (pro && !/^\d{14}$/.test(siret)) return { erreur: "Le SIRET doit avoir 14 chiffres." };
+  const ne = v("naissance"), age = (Date.now() - Date.parse(ne)) / 31557600000;
+  if (!pro && !(age >= 18 && age < 120)) return { erreur: "Le titulaire doit être majeur. Vérifiez la date de naissance." };
+  if (!pro && !/^\d{5}$/.test(v("naissance_cp"))) return { erreur: "Indiquez le code postal de naissance (5 chiffres)." };
+  return { contact: { firstName: v("prenom"), lastName: v("nom"), email: v("email", 120), phone: tel(v("tel")), language: "fr_FR", nationality: "FR", legalForm: pro ? "corporation" : "individual", address: { line1: v("adresse"), zip: v("cp"), city: v("ville"), country: "FR" },
+    ...(pro ? { organisationName: v("societe"), companyNationalIdentificationNumber: siret } : { birthDay: ne, birthCity: v("naissance_ville"), birthZip: v("naissance_cp"), birthCountry: "FR" }) } };
+}
+
+// Fait avancer un nom de domaine d'autant d'étapes que possible
+async function avancer(d: Ligne) {
+  const { data: pris } = await db.from("domaines").update({ verrou: new Date().toISOString() }).eq("id", d.id).eq("etat", d.etat).or("verrou.is.null,verrou.lt." + new Date(Date.now() - 120000).toISOString()).select().maybeSingle();
+  if (!pris) return;
+  try {
+    if (d.etat === "choisi") {
+      const { data: p } = await db.from("projects").select("abonnement,actif_jusqua,suspendu").eq("id", d.projet).single();
+      if (!p?.abonnement || p.suspendu || !(Date.parse(p.actif_jusqua) > Date.now())) return;
+      const { data: a } = await db.from("reglages").select("valeur").eq("cle", "achat_domaines").single();
+      if (!a?.valeur.ouvert && !(a?.valeur.projets ?? []).includes(d.projet)) return maj(d.id, { note: "Achat en attente d'autorisation" });
+      if (!(await ovh("GET", "/me/payment/method?default=true")).length) return maj(d.id, { note: "Achat en attente" });
+      const c = await panier(d.domaine, d.contact_ovh);
+      await maj(d.id, { etat: "achat_lance", prix_ttc: c.ttc, note: null }); // avant l'achat : jamais deux commandes
+      try {
+        const o = await ovh("POST", c.p + "/checkout", { autoPayWithPreferredPaymentMethod: true, waiveRetractationPeriod: true });
+        await maj(d.id, { etat: "commande", commande_ovh: o.orderId });
+      } catch (e) { await maj(d.id, { etat: "a_verifier", note: (e as Error).message }); }
+    } else if (d.etat === "commande") {
+      const st = await ovh("GET", `/me/order/${d.commande_ovh}/status`);
+      if (st === "delivered") await maj(d.id, { etat: "livre", note: null });
+      else if (["cancelled", "cancelling", "notPaid", "documentsRequested"].includes(st)) await maj(d.id, { etat: "a_verifier", note: "Commande OVH : " + st });
+    } else if (d.etat === "livre") {
+      const zone = (await cf("GET", "/zones?name=" + d.domaine))[0] ?? await cf("POST", "/zones", { name: d.domaine, type: "full", account: { id: (await cf("GET", "/accounts"))[0].id } });
+      await maj(d.id, { zone_cf: zone.id });
+      const o = await ovh("GET", "/domain/" + d.domaine);
+      if (o.nameServerType !== "external") await ovh("PUT", "/domain/" + d.domaine, { nameServerType: "external" });
+      if ((await ovh("GET", `/domain/${d.domaine}/dsRecord`).catch(() => [])).length) await ovh("POST", `/domain/${d.domaine}/dsRecord`, { keys: [] });
+      await ovh("POST", `/domain/${d.domaine}/nameServers/update`, { nameServers: zone.name_servers.map((host: string) => ({ host })) });
+      await maj(d.id, { etat: "dns", note: null, essais: 0 });
+    } else if (d.etat === "dns") {
+      const z = await cf("GET", "/zones/" + d.zone_cf);
+      if (z.status !== "active") { await cf("PUT", `/zones/${d.zone_cf}/activation_check`).catch(() => {}); return; }
+      for (const hostname of [d.domaine, "www." + d.domaine]) await cf("PUT", `/accounts/${z.account.id}/workers/domains`, { hostname, service: "imagine-sites", environment: "production", zone_id: d.zone_cf });
+      await maj(d.id, { etat: "actif", note: null });
+    }
+  } catch (e) {
+    const m = (e as Error).message, n = d.essais + 1; console.error(d.domaine, d.etat, m);
+    if (m === "INDISPONIBLE") await maj(d.id, { etat: "erreur", note: "Ce nom vient d'être pris. Choisissez-en un autre, sans rien repayer." });
+    else await maj(d.id, { essais: n, note: m, ...(n >= 20 ? { etat: "a_verifier" } : {}) });
+  } finally { await db.from("domaines").update({ verrou: null }).eq("id", d.id); }
+}
+
+// Installe le programme qui affiche les sites chez Cloudflare
+async function installer() {
+  const compte = (await cf("GET", "/accounts"))[0].id, base = `/accounts/${compte}/workers`;
+  const sous = (await cf("GET", base + "/subdomain").catch(() => null))?.subdomain ?? (await cf("PUT", base + "/subdomain", { subdomain: "imagine-" + compte.slice(0, 8) })).subdomain;
+  const f = new FormData();
+  f.append("metadata", new Blob([JSON.stringify({ main_module: "index.js", compatibility_date: "2026-10-01" })], { type: "application/json" }));
+  f.append("index.js", new Blob([SCRIPT], { type: "application/javascript+module" }), "index.js");
+  await cf("PUT", base + "/scripts/imagine-sites", f);
+  await cf("POST", base + "/scripts/imagine-sites/subdomain", { enabled: true });
+  return { adresse: `https://imagine-sites.${sous}.workers.dev/` };
+}
 
 async function essaiCloudflare() {
   if (!Deno.env.get("CLOUDFLARE_TOKEN")) return { manque: ["CLOUDFLARE_TOKEN"] };
@@ -46,15 +138,51 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
     const b = await req.json();
-    if (b.action === "essai") {
+    if (["essai", "avancer", "installer"].includes(b.action)) {
       const { data } = await db.from("reglages").select("valeur").eq("cle", "essai_domaine").maybeSingle();
-      if (!data?.valeur?.jeton || data.valeur.jeton !== b.jeton || !/^[a-z0-9-]+\.(fr|com)$/.test(b.domaine ?? "")) return json({ erreur: "Interdit." }, 403);
+      if (!data?.valeur?.jeton || data.valeur.jeton !== b.jeton) return json({ erreur: "Interdit." }, 403);
+      if (b.action === "installer") return json(await installer().catch((e) => ({ erreur: e.message })));
+      if (b.action === "avancer") {
+        const { data: l } = await db.from("domaines").select("*").in("etat", ["choisi", "commande", "livre", "dns"]).order("maj").limit(5);
+        for (const d of l ?? []) await avancer(d);
+        return json({ ok: true, n: l?.length ?? 0 });
+      }
+      if (!/^[a-z0-9-]+\.(fr|com)$/.test(b.domaine ?? "")) return json({ erreur: "Interdit." }, 403);
       if (b.quoi === "cloudflare") return json(await essaiCloudflare());
       return json(await essai(b.domaine));
     }
     const { data: u } = await db.auth.getUser((req.headers.get("authorization") || "").replace(/^Bearer\s+/i, ""));
     if (!u.user) return json({ erreur: "Connectez-vous pour continuer.", connexion: true }, 401);
     if (b.action === "chercher") return json(await chercher(String(b.nom ?? "").slice(0, 100)));
+
+    if (!/^[0-9a-f-]{36}$/i.test(b.id ?? "")) return json({ erreur: "Projet introuvable." }, 404);
+    const { data: p } = await db.from("projects").select("id,suspendu").eq("id", b.id).eq("owner", u.user.id).maybeSingle();
+    if (!p) return json({ erreur: "Projet introuvable." }, 404);
+    const { data: d } = await db.from("domaines").select("*").eq("projet", p.id).maybeSingle();
+    if (b.action === "etat") return json({ domaine: vue(d) });
+    if (b.action === "retirer") { if (d && !["choisi", "erreur"].includes(d.etat)) return json({ erreur: "Ce nom est déjà acheté." }, 400); if (d) await db.from("domaines").delete().eq("id", d.id); return json({ ok: true }); }
+    if (b.action === "choisir") {
+      if (p.suspendu) return json({ erreur: "Ce site a été suspendu." }, 403);
+      if (d && !["choisi", "erreur"].includes(d.etat)) return json({ erreur: "Ce site a déjà son nom de domaine." }, 400);
+      if (b.accord !== true) return json({ erreur: "Cochez la case pour continuer." }, 400);
+      const domaine = String(b.domaine ?? "").toLowerCase();
+      if (!/^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]\.fr$/.test(domaine)) return json({ erreur: "Ce nom n'est pas possible." }, 400);
+      const t = titulaire(b.titulaire); if (t.erreur) return json({ erreur: t.erreur }, 400);
+      const h = new Date(Date.now() - 86400000).toISOString();
+      const { count } = await db.from("journal").select("id", { count: "exact", head: true }).eq("action", "domaine").eq("user_id", u.user.id).gte("created_at", h);
+      if ((count ?? 0) >= 8) return json({ erreur: "Trop d'essais aujourd'hui. Réessayez demain." }, 429);
+      await db.from("journal").insert({ action: "domaine", user_id: u.user.id, project_id: p.id });
+      const { data: autre } = await db.from("domaines").select("id,projet,etat,maj,projects(abonnement)").eq("domaine", domaine).neq("projet", p.id).maybeSingle();
+      // deno-lint-ignore no-explicit-any
+      if (autre) { if (autre.etat !== "choisi" || (autre as any).projects?.abonnement || Date.parse(autre.maj) > Date.now() - 2 * 86400000) return json({ erreur: "Ce nom vient d'être choisi par quelqu'un d'autre." }, 409); await db.from("domaines").delete().eq("id", autre.id); }
+      if (await libre(domaine) !== true) return json({ erreur: "Ce nom n'est plus libre. Choisissez-en un autre." }, 409);
+      let contact: number, ttc: number;
+      try { contact = (await ovh("POST", "/domain/contact", t.contact)).id; ttc = (await panier(domaine, contact)).ttc; }
+      catch (e) { const m = (e as Error).message; console.error("choisir", m); return json({ erreur: m === "INDISPONIBLE" ? "Ce nom n'est pas disponible à la vente. Choisissez-en un autre." : /OVH 400/.test(m) ? "Les informations du titulaire sont refusées. Vérifiez-les, puis réessayez." : "La réservation ne répond pas, réessayez." }, 400); }
+      const { data: n, error } = await db.from("domaines").upsert({ projet: p.id, domaine, contact_ovh: contact, prix_ttc: ttc, etat: "choisi", note: null, essais: 0, maj: new Date().toISOString() }, { onConflict: "projet" }).select().single();
+      if (error) throw error;
+      return json({ domaine: vue(n) });
+    }
     return json({ erreur: "Action inconnue." }, 400);
   } catch (e) {
     console.error(e);

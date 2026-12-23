@@ -29,7 +29,7 @@ h2{margin:0 0 8px;font-size:20px}textarea{width:100%;font:inherit;padding:12px;b
 <script>
 const BASE = "https://ojvtvkfuhqxzgktinoli.supabase.co/functions/v1/", API = BASE + "publier";
 const $ = (i) => document.getElementById(i);
-const slug = decodeURIComponent(location.search.slice(1).split("&")[0].replace(/=$/, ""));
+const slug = window.IMAGINE_SLUG || decodeURIComponent(location.search.slice(1).split("&")[0].replace(/=$/, ""));
 let minut;
 const info = (t) => { $("info").textContent = t; $("info").hidden = false; clearTimeout(minut); minut = setTimeout(() => ($("info").hidden = true), 5000); };
 const appel = (b) => fetch(API, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }).then((r) => r.json());
