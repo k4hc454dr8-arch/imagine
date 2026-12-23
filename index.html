@@ -108,7 +108,7 @@ nav.bar button[aria-current=page]{font-weight:700;color:var(--accentText)}
 .mailok ol{margin:0;padding:0;list-style:none;counter-reset:n;display:flex;flex-direction:column;gap:12px;text-align:left;font-size:15px;align-self:stretch}.mailok li{counter-increment:n;display:block;position:relative;padding:4px 0 4px 40px}.mailok li::before{content:counter(n);position:absolute;left:0;top:0;width:28px;height:28px;border-radius:14px;text-align:center;line-height:28px;font-size:13px;font-weight:700;color:#3a1c00;background:radial-gradient(circle at 32% 26%,#fff3c4,var(--or) 45%,var(--or2))}
 .mailok .go{align-self:stretch;text-decoration:none}.mailok .err{align-self:stretch}.env{width:92px;height:92px;border-radius:28px;display:flex;align-items:center;justify-content:center;color:#3a1c00;background:radial-gradient(circle at 32% 24%,#fff3c4,var(--or) 48%,var(--or2));box-shadow:inset 0 -5px 8px rgba(120,50,0,.28),0 6px 0 var(--or2),0 16px 24px var(--ombre);animation:flotte 2.4s ease-in-out infinite alternate}
 .link:disabled{color:var(--muted);cursor:default}
-.auto{margin:0;font-size:13px;font-weight:600;color:var(--muted);position:relative;padding-bottom:9px}.auto::after{content:"";position:absolute;left:0;bottom:0;height:4px;width:0;border-radius:2px;background:linear-gradient(90deg,var(--or),var(--haut))}.auto.part{color:var(--accentText)}.auto.part::after{width:100%;transition:width 2s linear}
+.valide{position:sticky;bottom:calc(92px + env(safe-area-inset-bottom));display:flex;align-items:center;justify-content:flex-end;gap:12px;z-index:3;pointer-events:none}.auto{margin:0;font-size:13px;font-weight:600;color:var(--muted)}.valide{margin-top:-6px}.send.rond i{position:absolute;right:-4px;top:-6px;min-width:22px;height:22px;padding:0 5px;border-radius:11px;background:var(--surface);color:var(--accentText);border:1px solid var(--border);font:700 13px/20px system-ui;text-shadow:none}.send.rond{position:relative}.send.rond{width:52px;height:52px;border-radius:50%;pointer-events:auto}.send.rond:disabled{opacity:.4;box-shadow:none}.disc .send.pret{outline:3px solid var(--cielb);outline-offset:2px}.disc .chip[aria-pressed=true]{background:linear-gradient(180deg,#5aaede,#2478ae)!important;border-color:#1c628f!important;color:#fff!important;font-weight:700}
 .libre{display:flex;gap:8px;align-items:center}.libre .champ{min-width:0}.cours{margin:18px 20px 0;width:calc(100% - 40px);border-color:var(--accent)}.cours span{min-width:0}.cours small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .libre textarea::placeholder{white-space:nowrap}.chip.autre{border-style:dashed;color:var(--muted)}.disc>b{font-size:16px}.disc .fil{padding:0}.disc .bul{font-size:14.5px}.disc .mic,.libre .mic{width:46px;height:46px;border-radius:14px}.disc .send,.libre .send{width:46px;height:46px}.libre{align-items:flex-end}.libre textarea.champ{flex:1;min-height:48px;height:48px;max-height:180px;padding:12px 14px;line-height:1.4;resize:none}
 .disc .chip{height:auto;min-height:44px;padding:8px 14px;border-radius:22px;font-size:14px;text-align:left}
@@ -118,9 +118,9 @@ nav.bar button[aria-current=page]{font-weight:700;color:var(--accentText)}
 :root{--ciel1:rgba(255,255,255,.62);--ciel2:rgba(214,238,255,.62);--cielb:rgba(140,198,240,.65);--moi1:#e3f3ff;--moi2:#c9e7fd;--moit:#12374f;--iab:rgba(255,255,255,.82)}
 [data-theme=sombre]{--ciel1:rgba(120,180,255,.07);--ciel2:rgba(90,160,255,.13);--cielb:rgba(130,190,255,.30);--moi1:rgba(120,190,255,.28);--moi2:rgba(90,165,250,.24);--moit:#eaf5ff;--iab:rgba(255,255,255,.07)}
 .card.disc{background:linear-gradient(170deg,var(--ciel1),var(--ciel2));border:1px solid var(--cielb);border-radius:28px 28px 28px 8px;box-shadow:0 8px 24px rgba(80,150,205,.14);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
-.fil .bul,.card.disc .bul,.msg .fil2 .bul{border:1px solid var(--cielb);box-shadow:0 2px 6px rgba(80,150,205,.12);border-radius:20px}
-.fil .bul.moi,.card.disc .bul.moi,.msg .fil2 .bul.moi{background:linear-gradient(180deg,var(--moi1),var(--moi2));color:var(--moit);text-shadow:none;border-bottom-right-radius:5px}
-.fil .bul.ia,.card.disc .bul.ia,.msg .fil2 .bul.ia{background:var(--iab);border-bottom-left-radius:5px}
+.card.disc .bul,.msg .fil2 .bul{border:1px solid var(--cielb);box-shadow:0 2px 6px rgba(80,150,205,.12);border-radius:20px}
+.card.disc .bul.moi,.msg .fil2 .bul.moi{background:linear-gradient(180deg,var(--moi1),var(--moi2));color:var(--moit);text-shadow:none;border-bottom-right-radius:5px}
+.card.disc .bul.ia,.msg .fil2 .bul.ia{background:var(--iab);border-bottom-left-radius:5px}
 .card.disc button.chip,.card.disc button.mic,.card.disc button.send,.msg .ecrire button.go{background:var(--iab);border:1px solid var(--cielb);box-shadow:0 2px 6px rgba(80,150,205,.14);color:var(--text);text-shadow:none}
 .card.disc button.send,.msg .ecrire button.go{background:linear-gradient(180deg,var(--moi1),var(--moi2));color:var(--moit)}
 .card.disc .champ,.msg .ecrire .champ{background:var(--iab);border-color:var(--cielb);border-radius:20px}
@@ -488,7 +488,7 @@ function bandePhotos(zone, bouton, ref, fini, posee = () => false, montre) {
 const listePhotos = (l) => l.length ? "\n\nPhotos de la personne :\n" + l.map((p, i) => `photo ${i + 1} = photo://${p.id}.jpg (${p.description.slice(0, 60)})`).join("\n") : "";
 
 /* ---------- Baguette magique : une discussion pour trouver son projet ---------- */
-const DEPART = { mot: "Je vais vous poser quelques questions. Touchez une ou plusieurs réponses, ou écrivez la vôtre.", question: "Qu'est-ce qui vous amène ?", choix: ["Mon commerce ou mon métier", "Une passion ou un loisir", "Une association ou un groupe", "Gagner du temps au quotidien", "Un événement à organiser", "Je cherche une idée"], plusieurs: true };
+const DEPART = { mot: "Je vais vous poser quelques questions. Touchez une ou plusieurs réponses, puis la flèche pour envoyer. Vous pouvez aussi écrire la vôtre.", question: "Qu'est-ce qui vous amène ?", choix: ["Mon commerce ou mon métier", "Une passion ou un loisir", "Une association ou un groupe", "Gagner du temps au quotidien", "Un événement à organiser", "Je cherche une idée"], plusieurs: true };
 let magie = store.get("imagine_baguette", null) || { fil: [], q: DEPART };
 const AUTRE = "Choisissez pour moi", VISE = 40; // un entretien fait 30 à 50 questions
 const gardeMagie = () => store.set("imagine_baguette", magie);
@@ -508,37 +508,40 @@ function ecranBaguette(erreur) {
   <div class="photos hidden" id="bande"></div><button type="button" class="pill" id="addph">${IC.photo} Ajouter mes photos</button></div>
   <div class="foot"><button class="go" id="cree" type="button">Lancer la création ${IC.arrow}</button><button class="link" id="affine" type="button">Continuer la discussion</button></div>`
   : q ? `<div class="card" role="group" aria-labelledby="quest"><div class="chips grand">${[...q.choix, ...(magie.fil.length ? [AUTRE] : [])].map((c) => `<button type="button" class="chip ${c === AUTRE ? "autre" : ""}" aria-pressed="false">${esc(c)}</button>`).join("")}</div>
-  <p class="auto" id="auto" role="status">${q.plusieurs ? "Touchez une ou plusieurs réponses : ça part tout seul." : "Touchez votre réponse : ça part tout seul."}</p>
   <div class="photos hidden" id="bande"></div>
-  <div class="libre"><button type="button" class="mic" id="addph" aria-label="Ajouter mes photos">${IC.photo}</button><textarea class="champ" id="libre" rows="1" maxlength="2000" placeholder="${esc(q.exemple ? "Ex. : " + q.exemple : "Ou écrivez votre réponse")}" aria-label="Votre réponse"></textarea><button class="send hidden" id="suite" type="button" aria-label="Envoyer ma réponse">${IC.send}</button></div>
+  <div class="libre"><button type="button" class="mic" id="addph" aria-label="Ajouter mes photos">${IC.photo}</button><textarea class="champ" id="libre" rows="1" maxlength="2000" placeholder="${esc(q.exemple ? "Ex. : " + q.exemple : "Ou écrivez votre réponse")}" aria-label="Votre réponse"></textarea></div>
+  <p class="auto" id="auto" role="status"></p><div class="valide"><button class="send rond" id="suite" type="button" aria-label="Envoyer ma réponse" disabled>${IC.send}<i id="nbrep" hidden></i></button></div>
   <p class="err ${erreur ? "" : "hidden"}" id="errbox" role="alert">${esc(erreur || "")}</p></div>
   ${magie.fil.length ? `<div class="foot">${magie.fil.length >= 2 ? '<button class="link" id="finir" type="button">J\'ai assez répondu, rédigez mon projet</button>' : ""}${magie.fil.at(-1).q ? '<button class="link" id="corrige" type="button">Changer ma dernière réponse</button>' : ""}</div>` : ""}` : ""}`;
   $("#back").onclick = () => (location.hash = "");
   if ($("#voirtout")) $("#voirtout").onclick = () => { magie.tout = true; ecranBaguette(); };
   if ($("#zero")) $("#zero").onclick = () => { magie = { fil: [], q: DEPART }; gardeMagie(); ecranBaguette(); scrollTo(0, 0); };
-  const bande = bandePhotos($("#bande"), $("#addph"), {}, f ? null : (n) => { annule(); const l = $("#libre"); l.value = (l.value ? l.value + "\n" : "") + n.map(([k, d]) => `Photo ${k} : ${d}`).join("\n"); l.dispatchEvent(new Event("input")); });
+  const bande = bandePhotos($("#bande"), $("#addph"), {}, f ? null : (n) => { const l = $("#libre"); l.value = (l.value ? l.value + "\n" : "") + n.map(([k, d]) => `Photo ${k} : ${d}`).join("\n"); l.dispatchEvent(new Event("input")); });
   if (f) {
     $("#proj").oninput = () => { f.projet = $("#proj").value; gardeMagie(); };
     $("#cree").onclick = async () => { let t = $("#proj").value.trim(); if (t.length < 10) return; $("#cree").disabled = true; await bande.pret; if (v !== tour) return; const lp = listePhotos(bande.l); t = t.slice(0, 11900 - lp.length) + lp; kind = f.type; magie = { fil: [], q: DEPART }; gardeMagie(); brouillon = t; store.set("imagine_brouillon", t); ecranConstruction(t); };
     $("#affine").onclick = () => { magie.fin = null; magie.q = { mot: "", question: "Qu'est-ce que vous aimeriez changer ou ajouter ?", choix: ["Ajouter une fonction", "Changer le style", "Viser d'autres personnes", "Faire plus simple"], plusieurs: true }; gardeMagie(); ecranBaguette(); };
     return;
   }
-  // La réponse touchée part toute seule ; s'il peut y en avoir plusieurs, on laisse 2 secondes pour en ajouter
-  let depart = null, parti = false;
-  const annule = () => { clearTimeout(depart); depart = null; $("#auto")?.classList.remove("part"); };
-  document.querySelectorAll(".chips.grand .chip").forEach((c) => c.onclick = () => {
+  // On choisit une ou plusieurs réponses, et rien ne part avant la flèche
+  let parti = false;
+  const puces = [...document.querySelectorAll(".chips.grand .chip")], choisies = () => puces.filter((x) => x.getAttribute("aria-pressed") === "true");
+  const majEnvoi = () => {
+    const n = choisies().length, t = !!$("#libre").value.trim(), a = $("#auto");
+    $("#suite").disabled = !n && !t; $("#nbrep").hidden = n < 2; $("#nbrep").textContent = n;
+    a.textContent = n > 1 ? n + " réponses choisies" : n || t ? "Touchez la flèche pour envoyer" : "Une ou plusieurs réponses, puis la flèche";
+    if (n || t) $("#errbox").classList.add("hidden");
+  };
+  puces.forEach((c) => c.onclick = () => {
     if (parti) return;
-    c.setAttribute("aria-pressed", c.getAttribute("aria-pressed") !== "true");
-    annule();
-    if (!document.querySelector('.chips.grand .chip[aria-pressed="true"]')) return;
-    if (c.textContent === AUTRE) { document.querySelectorAll(".chips.grand .chip").forEach((x) => x.setAttribute("aria-pressed", x === c)); depart = setTimeout(() => avance(false), 180); return; }
-    if (!q.plusieurs) { depart = setTimeout(() => avance(false), 180); return; }
-    const a = $("#auto"); a.textContent = "Envoi… touchez une autre réponse pour l'ajouter."; void a.offsetWidth; a.classList.add("part");
-    depart = setTimeout(() => avance(false), 2000);
+    const oui = c.getAttribute("aria-pressed") !== "true"; c.setAttribute("aria-pressed", oui);
+    // « Choisissez pour moi » ne va pas avec une autre réponse
+    if (oui) puces.forEach((x) => { if (x !== c && (c.textContent === AUTRE || x.textContent === AUTRE)) x.setAttribute("aria-pressed", "false"); });
+    majEnvoi();
   });
   const avance = (finir) => {
-    annule(); if (parti || v !== tour) return;
-    const rep = [...[...document.querySelectorAll('.chips.grand .chip[aria-pressed="true"]')].map((x) => x.textContent), $("#libre").value.trim()].filter(Boolean).join(", ");
+    if (parti || v !== tour) return;
+    const rep = [...choisies().map((x) => x.textContent), $("#libre").value.trim()].filter(Boolean).join(", ");
     if (!rep && !finir) { const e = $("#errbox"); e.textContent = "Touchez au moins une réponse, ou écrivez la vôtre."; e.classList.remove("hidden"); return; }
     parti = true;
     const avant = JSON.parse(JSON.stringify(magie)), reste = magie.file || [];
@@ -550,9 +553,9 @@ function ecranBaguette(erreur) {
     suiteBaguette(v, rep ? [...magie.fil, { question: q.question, reponse: rep, q }] : magie.fil, finir, avant);
   };
   $("#suite").onclick = () => avance(false);
-  $("#libre").onfocus = annule;
-  $("#libre").oninput = () => { annule(); const l = $("#libre"); l.style.height = "auto"; l.style.height = Math.min(l.scrollHeight + 2, 180) + "px"; $("#suite").classList.toggle("hidden", !l.value.trim()); };
-  if ($("#corrige")) $("#corrige").onclick = () => { annule(); const d = magie.fil.at(-1); magie = { ...magie, fil: magie.fil.slice(0, -1), q: d.q, file: [magie.q, ...(magie.file || [])] }; gardeMagie(); ecranBaguette(); $("#quest").scrollIntoView({ block: "center", behavior: "smooth" }); };
+  $("#libre").oninput = () => { const l = $("#libre"); l.style.height = "auto"; l.style.height = Math.min(l.scrollHeight + 2, 180) + "px"; majEnvoi(); };
+  majEnvoi();
+  if ($("#corrige")) $("#corrige").onclick = () => { const d = magie.fil.at(-1); magie = { ...magie, fil: magie.fil.slice(0, -1), q: d.q, file: [magie.q, ...(magie.file || [])] }; gardeMagie(); ecranBaguette(); $("#quest").scrollIntoView({ block: "center", behavior: "smooth" }); };
   if ($("#finir")) $("#finir").onclick = () => avance(true);
 }
 
@@ -771,9 +774,11 @@ function blocFiche(p, moi, ouvert) {
 function discussion(p, moi) {
   const K = "imagine_disc_" + p.id, ref = { id: p.id, token: moi.token }, inp = $("#chg"), etat = $("#etat");
   let c = store.get(K, null) || { fil: [], plan: [], choix: [] }, attend = false;
+  const pris = () => [...document.querySelectorAll('#dchoix .chip[aria-pressed="true"]')].map((x) => x.textContent);
+  const pret = () => $("#send").classList.toggle("pret", pris().length > 0 || !!inp.value.trim());
   const dessine = () => {
     $("#dfil").innerHTML = (c.fil.length ? "" : store.get("imagine_modifs", {})[p.id] ? '<div class="bul ia">Vos derniers changements sont appliqués, cette discussion repart de zéro. Autre chose à changer ? Dites-moi.</div>' : '<div class="bul ia">Dites-moi tout ce que vous aimeriez changer. On en discute, et je modifie tout en une seule fois quand c\'est clair. Pour vos vraies photos, touchez l\'appareil photo.</div>') + c.fil.slice(-14).map((x) => `<div class="bul ${x.de === "ia" ? "ia" : "moi"}">${esc(x.t)}</div>`).join("") + (attend ? '<div class="bul ia pense" role="status">Je réfléchis…</div>' : "");
-    $("#dchoix").innerHTML = attend ? "" : c.choix.map((x) => `<button type="button" class="chip">${esc(x)}</button>`).join("");
+    $("#dchoix").innerHTML = attend ? "" : c.choix.map((x) => `<button type="button" class="chip" aria-pressed="false">${esc(x)}</button>`).join(""); pret();
     $("#dplan").innerHTML = c.plan.length ? `<div class="plan"><b>${c.plan.length} changement${c.plan.length > 1 ? "s" : ""} prévu${c.plan.length > 1 ? "s" : ""}</b><ul>${c.plan.map((x, i) => `<li><span>${esc(x)}</span><button type="button" data-i="${i}" aria-label="Retirer ce changement">×</button></li>`).join("")}</ul><button class="go" id="applique" type="button" ${attend ? "disabled" : ""}>${c.plan.length > 1 ? "Appliquer tout en une fois" : "Appliquer ce changement"}</button></div>` : "";
     if ($("#applique")) $("#applique").onclick = appliquer;
     store.set(K, c.fil.length ? c : null);
@@ -806,10 +811,10 @@ function discussion(p, moi) {
     const lp = listePhotos(bande.l); store.set("imagine_faits", { id: p.id, l: c.plan });
     ecranConstruction(("Applique tous ces changements, et rien d'autre :\n" + c.plan.map((x, i) => `${i + 1}. ${x}`).join("\n")).slice(0, 2990 - lp.length) + lp, { id: p.id, token: moi.token, title: p.title });
   }
-  $("#dchoix").onclick = (e) => { const b = e.target.closest(".chip"); if (b) dire(b.textContent); };
+  $("#dchoix").onclick = (e) => { const b = e.target.closest(".chip"); if (!b) return; b.setAttribute("aria-pressed", b.getAttribute("aria-pressed") !== "true"); pret(); };
   $("#dplan").onclick = (e) => { const b = e.target.closest("[data-i]"); if (!b) return; const [x] = c.plan.splice(+b.dataset.i, 1); c.fil.push({ de: "moi", t: "Finalement, ne faites pas : " + x }, { de: "ia", t: "D'accord, je l'enlève de la liste." }); dessine(); };
-  inp.oninput = () => { inp.style.height = "auto"; inp.style.height = Math.min(inp.scrollHeight + 2, 180) + "px"; };
-  $("#send").onclick = () => dire(inp.value.trim());
+  inp.oninput = () => { inp.style.height = "auto"; inp.style.height = Math.min(inp.scrollHeight + 2, 180) + "px"; pret(); };
+  $("#send").onclick = () => dire([...pris(), inp.value.trim()].filter(Boolean).join(", "));
   $("#mic").onclick = () => dicter($("#mic"), inp, (t) => { etat.textContent = t; etat.classList.toggle("hidden", !t); });
   if (Date.parse(p.updated_at) && store.get("imagine_modifs", {})[p.id]) $("#annuler").classList.remove("hidden");
   $("#annuler").onclick = async () => {
