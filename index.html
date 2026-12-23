@@ -108,6 +108,10 @@ nav.bar button[aria-current=page]{font-weight:700;color:var(--accentText)}
 .link:disabled{color:var(--muted);cursor:default}
 .auto{margin:0;font-size:13px;font-weight:600;color:var(--muted);position:relative;padding-bottom:9px}.auto::after{content:"";position:absolute;left:0;bottom:0;height:4px;width:0;border-radius:2px;background:linear-gradient(90deg,var(--or),var(--haut))}.auto.part{color:var(--accentText)}.auto.part::after{width:100%;transition:width 2s linear}
 .libre{display:flex;gap:8px;align-items:center}.libre .champ{min-width:0}.cours{margin:18px 20px 0;width:calc(100% - 40px);border-color:var(--accent)}.cours span{min-width:0}.cours small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.disc>b{font-size:16px}.disc .fil{padding:0}.disc .bul{font-size:14.5px}.disc .mic,.libre .mic{width:46px;height:46px;border-radius:14px}.disc .send,.libre .send{width:46px;height:46px}.libre{align-items:flex-end}.libre textarea.champ{flex:1;min-height:48px;height:48px;max-height:180px;padding:12px 14px;line-height:1.4;resize:none}
+.disc .chip{height:auto;min-height:44px;padding:8px 14px;border-radius:22px;font-size:14px;text-align:left}
+.plan{border:2px dashed var(--accent);border-radius:16px;padding:12px;display:flex;flex-direction:column;gap:8px}.plan ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:6px}.plan li{display:flex;gap:8px;align-items:flex-start;font-size:14px;line-height:1.4}.plan li span{flex:1;overflow-wrap:anywhere}.plan li::before{content:"✓";color:var(--accentText);font-weight:700}.plan li button{border:0;background:none;color:var(--muted);font-size:20px;line-height:1;min-width:36px;min-height:32px}
+.photos{display:flex;gap:10px;overflow-x:auto;padding:4px 2px 8px}.photos figure{position:relative;margin:0;flex:none}.photos img{width:72px;height:72px;object-fit:cover;border-radius:14px;display:block;box-shadow:0 3px 0 var(--sol)}.photos b{position:absolute;left:4px;bottom:4px;min-width:20px;height:20px;border-radius:10px;background:var(--or);color:#3a1c00;font-size:12px;line-height:20px;text-align:center}.photos figure button{position:absolute;right:-4px;top:-4px;width:26px;height:26px;border-radius:13px;border:0;background:var(--text);color:var(--bg);font-size:16px;line-height:1}.photos .envoi{flex:none;align-self:center;font-size:13px;font-weight:600;color:var(--accentText)}
 .quest{border:1px solid var(--border)}.quest b{font-size:16px;line-height:1.35}.chip[aria-pressed=false]{opacity:1}
 .msg summary{min-height:40px;display:flex;align-items:center;gap:6px;cursor:pointer;font-size:14px}.pub{border-top:1px solid var(--border);padding:10px 0;display:flex;flex-direction:column;gap:8px}.pub p,.foot .pub p{margin:0;font-size:14px;text-align:left;color:var(--text);overflow-wrap:anywhere}
 .toast{position:fixed;left:16px;right:16px;bottom:calc(92px + env(safe-area-inset-bottom));z-index:30;margin:0 auto;max-width:420px;padding:12px 16px;border-radius:14px;background:var(--text);color:var(--bg);text-align:center;font-size:14px}
@@ -190,6 +194,7 @@ const IC = {
   moon: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>',
   flame: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22c4 0 7-2.8 7-7 0-3.5-2.5-6-4-8-.5 2-1.5 3-3 3.5C12 7 11 4 9 2c0 4-4 6.5-4 12 0 4.2 3 8 7 8z"/></svg>',
   mic: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>',
+  photo: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l1.6-2.5h6.8L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.4"/></svg>',
   baguette: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20L15 9"/><path d="M13 7l4 4"/><path d="M18 2v4M16 4h4M20 13v3M18.5 14.5h3M8 3v3M6.5 4.5h3"/></svg>',
   arrow: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
   back: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>',
@@ -373,14 +378,15 @@ function ecranCreer(msg) {
     </div>
     <div class="actions">
       <button type="button" class="mic" id="mic" aria-label="Dicter" aria-pressed="false">${IC.mic}</button><button type="button" class="magie" id="magie" aria-label="Baguette magique : trouver mon projet avec des questions" title="Baguette magique">${IC.baguette}</button>
-      <button type="button" class="go" id="go">Lancer la création ${IC.arrow}</button>
+      <button type="button" class="go" id="go">C'est parti ${IC.arrow}</button>
     </div>
   </div>
   <div class="how">
     <p class="t">Comment ça marche</p>
     <div class="stp"><span class="num">1</span>Vous écrivez ou dictez votre idée</div>
-    <div class="stp"><span class="num">2</span>Vous voyez l'aperçu et demandez des changements</div>
-    <div class="stp"><span class="num">3</span>Vous validez : c'est en ligne</div>
+    <div class="stp"><span class="num">2</span>L'IA en discute avec vous, jusqu'à ce que tout soit au point</div>
+    <div class="stp"><span class="num">3</span>Elle crée votre projet, vous voyez l'aperçu</div>
+    <div class="stp"><span class="num">4</span>Vous validez : c'est en ligne</div>
   </div>
   <div class="prix"><p class="t">Tarif simple</p>
     <div class="deux"><div class="card"><b>Offert</b><span>La baguette magique (le rond doré), une création complète avec son aperçu, et 2 changements.</span></div>
@@ -400,7 +406,11 @@ function ecranCreer(msg) {
     const idee = ta.value.trim();
     if (idee.length < 10) { $("#errbox").textContent = "Décrivez votre projet en une ou deux phrases."; $("#errbox").classList.remove("hidden"); ta.focus(); return; }
     if (!connecte()) return ecranConnexion("creer");
-    ecranQuestions(idee);
+    if (reco) reco.stop();
+    // On n'écrit rien tout de suite : l'IA approfondit d'abord le projet avec la personne
+    const base = { mot: "", question: `Décrivez votre ${kind === "appli" ? "appli" : "site"}`, choix: [], plusieurs: true };
+    magie = { fil: [{ question: base.question, reponse: idee, q: base }], q: null }; gardeMagie(); brouillon = ""; store.set("imagine_brouillon", "");
+    if (location.hash === "#baguette") route(); else location.hash = "#baguette";
   };
 }
 
@@ -410,6 +420,47 @@ function ecranConnexion(suite) {
   tour++; ecranCompte("", true); scrollTo(0, 0);
 }
 
+/* ---------- Photos de la personne ---------- */
+async function reduit(fichier, cote, qualite) {
+  const url = URL.createObjectURL(fichier);
+  try {
+    const im = await new Promise((ok, non) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => non(new Error("Cette image n'est pas lisible.")); i.src = url; });
+    const k = Math.min(1, cote / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement("canvas");
+    c.width = Math.max(1, Math.round(im.naturalWidth * k)); c.height = Math.max(1, Math.round(im.naturalHeight * k));
+    const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); x.drawImage(im, 0, 0, c.width, c.height);
+    return c.toDataURL("image/jpeg", qualite);
+  } finally { URL.revokeObjectURL(url); }
+}
+// Bande de vignettes numérotées + ajout. ref = {} avant la création, {id, token} ensuite. fini(nouvelles) après un ajout.
+function bandePhotos(zone, bouton, ref, fini) {
+  const etat = { l: [] };
+  const dessine = () => { zone.innerHTML = etat.l.map((p, i) => `<figure><img src="${esc(p.url)}" alt="${esc(p.description)}" loading="lazy"><b>${i + 1}</b><button type="button" data-p="${p.id}" aria-label="Retirer la photo ${i + 1}">×</button></figure>`).join(""); zone.classList.toggle("hidden", !etat.l.length); };
+  etat.pret = appelIA({ action: "photos", ...ref }, 20000).then((d) => { etat.l = d.photos || []; dessine(); }).catch(() => {});
+  zone.onclick = async (e) => {
+    const b = e.target.closest("[data-p]"); if (!b) return; b.disabled = true;
+    const d = await appelIA({ action: "supprimer_photo", photo: +b.dataset.p }, 20000).catch(() => ({ erreur: "Connexion coupée. Réessayez." }));
+    if (d.erreur) { b.disabled = false; toast(d.erreur); return; }
+    etat.l = etat.l.filter((p) => p.id !== +b.dataset.p); dessine();
+  };
+  const ch = document.createElement("input"); ch.type = "file"; ch.accept = "image/*"; ch.multiple = true; ch.className = "sr"; ch.tabIndex = -1; bouton.after(ch);
+  bouton.onclick = () => ch.click();
+  ch.onchange = async () => {
+    const f = [...ch.files].slice(0, 8); ch.value = ""; if (!f.length) return;
+    bouton.disabled = true; zone.classList.remove("hidden"); const neuves = [];
+    for (let i = 0; i < f.length; i++) {
+      zone.insertAdjacentHTML("beforeend", `<span class="envoi" role="status">Photo ${i + 1}/${f.length}…</span>`);
+      let d; try { d = await appelIA({ action: "ajouter_photo", ...ref, photo: await reduit(f[i], 1600, .82), mini: await reduit(f[i], 768, .75) }, 60000); } catch (e) { d = { erreur: /lisible/.test(e.message) ? e.message : "Connexion coupée. Réessayez." }; }
+      if (d.photo) { etat.l.push(d.photo); neuves.push([etat.l.length, d.photo.description]); }
+      dessine();
+      if (d.erreur) { toast(d.erreur); break; }
+    }
+    bouton.disabled = false; dessine();
+    if (neuves.length && fini) fini(neuves);
+  };
+  return etat;
+}
+const listePhotos = (l) => l.length ? "\n\nPhotos de la personne :\n" + l.map((p, i) => `photo ${i + 1} = photo://${p.id}.jpg (${p.description.slice(0, 60)})`).join("\n") : "";
+
 /* ---------- Baguette magique : une discussion pour trouver son projet ---------- */
 const DEPART = { mot: "Je vais vous poser quelques questions. Touchez une ou plusieurs réponses, ou écrivez la vôtre.", question: "Qu'est-ce qui vous amène ?", choix: ["Mon commerce ou mon métier", "Une passion ou un loisir", "Une association ou un groupe", "Gagner du temps au quotidien", "Un événement à organiser", "Je cherche une idée"], plusieurs: true };
 let magie = store.get("imagine_baguette", null) || { fil: [], q: DEPART };
@@ -417,24 +468,29 @@ const gardeMagie = () => store.set("imagine_baguette", magie);
 function ecranBaguette(erreur) {
   if (!connecte()) return ecranConnexion("baguette");
   setNav("creer");
-  const v = tour, q = magie.q, f = magie.fin;
+  const v = tour, f = magie.fin;
+  if (!magie.q && !f) { if (magie.fil.length) return suiteBaguette(v, magie.fil, magie.finir, null); magie = { fil: [], q: DEPART }; }
+  const q = magie.q;
   const fil = magie.fil.map((x) => `<div class="bul ia">${esc(x.question)}</div><div class="bul moi">${esc(x.reponse)}</div>`).join("");
   $("#view").innerHTML = `
   <div class="top" style="padding-top:12px"><div class="row" style="justify-content:space-between"><button class="round" id="back" aria-label="Retour">${IC.back}</button>${magie.fil.length ? '<button class="link" id="zero" type="button" style="margin:0">Recommencer</button>' : ""}</div>
-  <p class="kicker" style="margin-top:12px">Baguette magique</p><h1 style="font-size:28px">Trouvons votre projet</h1></div>
-  <div class="fil">${fil}${f ? `<div class="bul ia">Voici votre projet. Vous pouvez le modifier avant de lancer la création.</div>` : q ? `${q.mot ? `<div class="bul ia">${esc(q.mot)}</div>` : ""}<div class="bul ia forte" id="quest">${esc(q.question)}</div>` : ""}</div>
-  ${f ? `<div class="card"><label class="lab" for="proj">${esc(f.titre || "Votre projet")}</label><textarea id="proj" rows="9" maxlength="3500">${esc(f.projet)}</textarea></div>
+  <p class="kicker" style="margin-top:12px">Baguette magique</p><h1 style="font-size:28px">${f ? "Votre projet est au point" : "Préparons votre projet"}</h1></div>
+  <div class="fil">${fil}${f ? `<div class="bul ia">Voici votre projet. Relisez-le bien et corrigez ce que vous voulez : la création se lance une seule fois, quand tout est au point.</div>` : q ? `${q.mot ? `<div class="bul ia">${esc(q.mot)}</div>` : ""}<div class="bul ia forte" id="quest">${esc(q.question)}</div>` : ""}</div>
+  ${f ? `<div class="card"><label class="lab" for="proj">${esc(f.titre || "Votre projet")}</label><textarea id="proj" rows="14" maxlength="3500">${esc(f.projet)}</textarea>
+  <div class="photos hidden" id="bande"></div><button type="button" class="pill" id="addph">${IC.photo} Ajouter mes photos</button></div>
   <div class="foot"><button class="go" id="cree" type="button">Lancer la création ${IC.arrow}</button><button class="link" id="affine" type="button">Continuer la discussion</button></div>`
   : q ? `<div class="card" role="group" aria-labelledby="quest"><div class="chips grand">${q.choix.map((c) => `<button type="button" class="chip" aria-pressed="false">${esc(c)}</button>`).join("")}</div>
   <p class="auto" id="auto" role="status">${q.plusieurs ? "Touchez une ou plusieurs réponses : ça part tout seul." : "Touchez votre réponse : ça part tout seul."}</p>
-  <div class="libre"><input class="champ" id="libre" maxlength="300" placeholder="Ou écrivez votre réponse" aria-label="Votre réponse" enterkeyhint="send"><button class="send hidden" id="suite" type="button" aria-label="Envoyer ma réponse">${IC.up || IC.arrow}</button></div>
+  <div class="photos hidden" id="bande"></div>
+  <div class="libre"><button type="button" class="mic" id="addph" aria-label="Ajouter mes photos">${IC.photo}</button><textarea class="champ" id="libre" rows="1" maxlength="2000" placeholder="${esc(q.exemple ? "Ex. : " + q.exemple : "Ou écrivez votre réponse")}" aria-label="Votre réponse"></textarea><button class="send hidden" id="suite" type="button" aria-label="Envoyer ma réponse">${IC.send}</button></div>
   <p class="err ${erreur ? "" : "hidden"}" id="errbox" role="alert">${esc(erreur || "")}</p></div>
   ${magie.fil.length ? `<div class="foot">${magie.fil.length >= 2 ? '<button class="link" id="finir" type="button">J\'ai assez répondu, proposez mon projet</button>' : ""}${magie.fil.at(-1).q ? '<button class="link" id="corrige" type="button">Changer ma dernière réponse</button>' : ""}</div>` : ""}` : ""}`;
   $("#back").onclick = () => (location.hash = "");
   if ($("#zero")) $("#zero").onclick = () => { magie = { fil: [], q: DEPART }; gardeMagie(); ecranBaguette(); scrollTo(0, 0); };
+  const bande = bandePhotos($("#bande"), $("#addph"), {}, f ? null : (n) => { annule(); const l = $("#libre"); l.value = (l.value ? l.value + "\n" : "") + n.map(([k, d]) => `Photo ${k} : ${d}`).join("\n"); l.dispatchEvent(new Event("input")); });
   if (f) {
     $("#proj").oninput = () => { f.projet = $("#proj").value; gardeMagie(); };
-    $("#cree").onclick = () => { const t = $("#proj").value.trim(); if (t.length < 10) return; kind = f.type; magie = { fil: [], q: DEPART }; gardeMagie(); brouillon = t; store.set("imagine_brouillon", t); ecranConstruction(t); };
+    $("#cree").onclick = async () => { let t = $("#proj").value.trim(); if (t.length < 10) return; $("#cree").disabled = true; await bande.pret; if (v !== tour) return; const lp = listePhotos(bande.l); t = t.slice(0, 3990 - lp.length) + lp; kind = f.type; magie = { fil: [], q: DEPART }; gardeMagie(); brouillon = t; store.set("imagine_brouillon", t); ecranConstruction(t); };
     $("#affine").onclick = () => { magie.fin = null; magie.q = { mot: "", question: "Qu'est-ce que vous aimeriez changer ou ajouter ?", choix: ["Ajouter une fonction", "Changer le style", "Viser d'autres personnes", "Faire plus simple"], plusieurs: true }; gardeMagie(); ecranBaguette(); };
     return;
   }
@@ -450,59 +506,38 @@ function ecranBaguette(erreur) {
     const a = $("#auto"); a.textContent = "Envoi… touchez une autre réponse pour l'ajouter."; void a.offsetWidth; a.classList.add("part");
     depart = setTimeout(() => avance(false), 2000);
   });
-  const avance = async (finir) => {
+  const avance = (finir) => {
     annule(); if (parti || v !== tour) return;
     const rep = [...[...document.querySelectorAll('.chips.grand .chip[aria-pressed="true"]')].map((x) => x.textContent), $("#libre").value.trim()].filter(Boolean).join(", ");
     if (!rep && !finir) { const e = $("#errbox"); e.textContent = "Touchez au moins une réponse, ou écrivez la vôtre."; e.classList.remove("hidden"); return; }
     parti = true;
-    const avant = JSON.parse(JSON.stringify(magie)), fil = rep ? [...magie.fil, { question: q.question, reponse: rep, q }] : magie.fil;
-    document.querySelector(".fil").insertAdjacentHTML("beforeend", (rep ? `<div class="bul moi">${esc(rep)}</div>` : "") + '<div class="bul ia pense" role="status">Je réfléchis…</div>');
-    document.querySelectorAll("#view .card, #view .foot").forEach((x) => x.remove());
-    $(".pense").scrollIntoView({ block: "center", behavior: "smooth" });
-    let d; try { d = await appelIA({ action: "baguette", fil: fil.map((x) => ({ question: x.question, reponse: x.reponse })), finir }, 45000); } catch { d = { erreur: "Connexion coupée. Réessayez." }; }
-    if (v !== tour) return;
-    if (d.connexion) { magie = avant; gardeMagie(); return ecranConnexion("baguette"); }
-    if (d.erreur) { magie = avant; if (d.payer) ecranOffre(d.erreur); else ecranBaguette(d.erreur); return; }
-    magie = d.fini ? { fil, q: null, fin: d } : { fil, q: d };
-    gardeMagie(); ecranBaguette();
-    (magie.fin ? $("#proj") : $("#quest")).scrollIntoView({ block: "center", behavior: "smooth" });
+    const avant = JSON.parse(JSON.stringify(magie));
+    suiteBaguette(v, rep ? [...magie.fil, { question: q.question, reponse: rep, q }] : magie.fil, finir, avant);
   };
   $("#suite").onclick = () => avance(false);
-  $("#libre").onkeydown = (e) => { if (e.key === "Enter") avance(false); };
   $("#libre").onfocus = annule;
-  $("#libre").oninput = () => { annule(); $("#suite").classList.toggle("hidden", !$("#libre").value.trim()); };
+  $("#libre").oninput = () => { annule(); const l = $("#libre"); l.style.height = "auto"; l.style.height = Math.min(l.scrollHeight + 2, 180) + "px"; $("#suite").classList.toggle("hidden", !l.value.trim()); };
   if ($("#corrige")) $("#corrige").onclick = () => { annule(); const d = magie.fil.at(-1); magie = { fil: magie.fil.slice(0, -1), q: d.q }; gardeMagie(); ecranBaguette(); $("#quest").scrollIntoView({ block: "center", behavior: "smooth" }); };
   if ($("#finir")) $("#finir").onclick = () => avance(true);
 }
 
-/* L'IA relit l'idée et pose quelques questions seulement si c'est utile */
-const appelIA = async (b, delai) => { const r = await fetch(BASE + "assistant", { method: "POST", headers: await entete(), body: JSON.stringify(b), signal: AbortSignal.timeout ? AbortSignal.timeout(delai) : undefined }); return r.json(); };
-async function ecranQuestions(idee) {
-  setNav("creer");
-  const v = ++tour;
-  $("#view").innerHTML = `<div class="top"><p class="kicker">Votre projet</p><h1 style="font-size:28px">Je lis votre idée…</h1></div><p class="note" role="status">Quelques secondes.</p><div class="foot"><button class="link" id="saute" type="button">Créer directement</button></div>`;
-  let parti = false;
-  const partir = (t) => { if (parti || v !== tour) return; parti = true; ecranConstruction(t); };
-  $("#saute").onclick = () => partir(idee);
-  let d = {};
-  try { d = await appelIA({ action: "questions", idee, kind }, 28000); } catch {}
-  if (parti || v !== tour) return;
-  if (d.connexion) return ecranConnexion("creer");
-  const qs = Array.isArray(d.questions) ? d.questions : [];
-  if (!qs.length && !d.limite) return partir(idee);
-  $("#view").innerHTML = `
-  <div class="top"><p class="kicker">Votre projet</p><h1 style="font-size:28px">${qs.length ? (qs.length > 1 ? "Quelques questions rapides" : "Une question rapide") : "À savoir avant de créer"}</h1></div>
-  ${d.limite ? `<div class="card"><p class="lab" style="margin:0">Bon à savoir</p><p style="margin:0;font-size:15px;line-height:1.45">${esc(d.limite)}</p></div>` : ""}
-  ${qs.map((q, i) => `<fieldset class="card quest" data-i="${i}"><legend class="sr">${esc(q.question)}</legend><b>${esc(q.question)}</b><div class="chips">${q.choix.map((c) => `<button type="button" class="chip" aria-pressed="false">${esc(c)}</button>`).join("")}</div><input class="champ" maxlength="200" placeholder="Ou écrivez votre réponse" aria-label="Votre réponse"></fieldset>`).join("")}
-  <div class="foot"><button class="go" id="cree" type="button">Lancer la création ${IC.arrow}</button><button class="link" id="retour" type="button">Changer ma description</button></div>`;
-  document.querySelectorAll(".quest .chip").forEach((c) => c.onclick = () => c.setAttribute("aria-pressed", c.getAttribute("aria-pressed") !== "true"));
-  $("#retour").onclick = () => ecranCreer();
-  $("#cree").onclick = () => {
-    const rep = qs.map((q, i) => { const z = $(`.quest[data-i="${i}"]`), t = [...[...z.querySelectorAll('.chip[aria-pressed="true"]')].map((x) => x.textContent), z.querySelector("input").value.trim()].filter(Boolean).join(", "); return t ? `- ${q.question} ${t}` : ""; }).filter(Boolean);
-    const suite = (rep.length ? "\n\nPrécisions données par la personne :\n" + rep.join("\n") : "") + (d.limite ? "\n\nLimite annoncée à la personne : " + d.limite : "");
-    partir(idee.slice(0, 3990 - suite.length) + suite);
-  };
+/* Envoie la discussion à l'IA et affiche la question suivante */
+async function suiteBaguette(v, fil, finir, avant) {
+  magie = { fil, q: null, finir: !!finir }; gardeMagie();
+  $("#view").innerHTML = `<div class="top"><p class="kicker">Baguette magique</p><h1 style="font-size:28px">Préparons votre projet</h1></div><div class="fil">${fil.map((x) => `<div class="bul ia">${esc(x.question)}</div><div class="bul moi">${esc(x.reponse)}</div>`).join("")}<div class="bul ia pense" role="status">${finir ? "Je rédige votre projet…" : "Je réfléchis…"}</div></div>`;
+  $(".pense").scrollIntoView({ block: "center", behavior: "smooth" });
+  let d; try { d = await appelIA({ action: "baguette", fil: fil.map((x) => ({ question: x.question, reponse: x.reponse })), finir }, 50000); } catch { d = { erreur: "Connexion coupée. Réessayez." }; }
+  if (v !== tour) return;
+  if (d.erreur) {
+    const der = fil.at(-1); magie = avant || { fil: fil.slice(0, -1), q: der.q || { ...DEPART, question: der.question } }; gardeMagie();
+    return d.connexion ? ecranConnexion("baguette") : d.payer ? ecranOffre(d.erreur) : ecranBaguette(d.erreur);
+  }
+  magie = d.fini ? { fil, q: null, fin: d } : { fil, q: d };
+  gardeMagie(); ecranBaguette();
+  (magie.fin ? $(".fil .bul:last-child") : $("#quest")).scrollIntoView({ block: "center", behavior: "smooth" });
 }
+
+const appelIA = async (b, delai) => { const r = await fetch(BASE + "assistant", { method: "POST", headers: await entete(), body: JSON.stringify(b), signal: AbortSignal.timeout ? AbortSignal.timeout(delai) : undefined }); return r.json(); };
 
 const ETAPES = [
   ["Comprendre votre idée", 0],
@@ -512,28 +547,29 @@ const ETAPES = [
   ["Tester chaque bouton", 1e9],
 ];
 const avertir = {}; // problèmes que l'IA n'a pas réussi à corriger
+const ETAPES_MODIF = [["Relire votre site", 0], ["Faire vos changements", 300], ["Tester chaque bouton", 1e9]];
 let tour = 0; // évite qu'une ancienne création change l'écran d'une autre
 function ecranConstruction(idee, modif, reprise) {
-  const moi = ++tour;
+  const moi = ++tour, ET = modif ? ETAPES_MODIF : ETAPES;
   setNav("projets");
   $("#view").innerHTML = `
   <div class="top">
-    <p class="kicker">${modif ? "Modification en cours…" : "Création en cours…"}</p>
+    <p class="kicker">${modif ? "Je fais vos changements…" : "Création en cours…"}</p>
     <h1>${esc(modif ? modif.title || "Votre projet" : (idee.length > 70 ? idee.slice(0, 67) + "…" : idee))}</h1>
   </div>
   <div class="prog">
     <div class="l"><span id="reste">${modif ? "Environ 1 minute" : "Environ 2 minutes"}</span><b id="pct">0 %</b></div>
     <div class="track" role="progressbar" aria-label="Avancement" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="bar"><div class="fill" id="fill" style="width:2%"></div></div>
   </div>
-  <div class="steps" id="steps">${ETAPES.map(([t], i) => `<div class="s ${i === 0 ? "now" : ""}"><span class="dot"></span><p>${t}</p></div>`).join("")}</div>
-  <p class="note">Comptez 1 à 3 minutes. Si la connexion coupe ou si vous fermez la page, la création reprendra à votre retour.</p>`;
+  <div class="steps" id="steps">${ET.map(([t], i) => `<div class="s ${i === 0 ? "now" : ""}"><span class="dot"></span><p>${t}</p></div>`).join("")}</div>
+  <p class="note">${modif ? "Votre site n'est pas refait : seuls les points décidés ensemble changent. Moins d'une minute en général." : "Comptez 1 à 3 minutes."} Si la connexion coupe ou si vous fermez la page, la création reprendra à votre retour.</p>`;
   let n = 0;
   const maj = () => {
     if (moi !== tour || !$("#pct")) return;
     const p = Math.min(96, Math.round(4 + (n / (modif ? 3500 : 34000)) * 92));
     $("#pct").textContent = p + " %"; $("#fill").style.width = p + "%"; $("#bar").setAttribute("aria-valuenow", p);
     $("#reste").textContent = p > 85 ? "Presque fini…" : p > 50 ? "Encore un peu…" : modif ? "Environ 1 minute" : "Environ 2 minutes";
-    const idx = ETAPES.reduce((a, [, s], i) => (n >= (modif ? s / 10 : s) ? i : a), 0);
+    const idx = ET.reduce((a, [, s], i) => (n >= s ? i : a), 0);
     document.querySelectorAll("#steps .s").forEach((el, i) => {
       el.className = "s " + (i < idx ? "done" : i === idx ? "now" : "");
       el.querySelector(".dot").innerHTML = i < idx ? IC.check : "";
@@ -554,7 +590,8 @@ function ecranConstruction(idee, modif, reprise) {
       }
       if (soucis.length) avertir[fin.id] = soucis;
       saveMine({ id: fin.id, token: fin.token, title: p.title || "Mon projet", kind: p.kind, date: Date.now() });
-      if (!modif) { brouillon = ""; store.set("imagine_brouillon", ""); }
+      if (!modif) { brouillon = ""; store.set("imagine_brouillon", ""); await appelIA({ action: "rattacher_photos", id: fin.id, token: fin.token }, 15000).catch(() => {}); }
+      else { store.set("imagine_disc_" + fin.id, null); store.set("imagine_modifs", { ...store.get("imagine_modifs", {}), [fin.id]: 1 }); }
       if (moi !== tour) { if (!$("#pct") && location.hash !== "#p/" + fin.id) { $("#cours")?.remove(); toast("« " + (p.title || "Votre projet") + " » est prêt dans Mes projets."); } return; }
       if (location.hash === "#p/" + fin.id) ecranApercu(fin.id); else location.hash = "#p/" + fin.id;
     })
@@ -577,13 +614,15 @@ async function ecranApercu(id, msg) {
   <button class="link" id="big" type="button">Ouvrir l'aperçu en grand ›</button>
   ${moi ? `
   <p class="err ${msg ? "" : "hidden"}" id="errbox" role="alert" style="margin:6px 20px 0">${esc(msg || "")}</p>
-  <p class="listen hidden" id="etat" role="status" style="margin:6px 20px 0"></p>
-  <div class="ask">
-    <label for="chg" class="sr">Demander un changement</label>
-    <input id="chg" placeholder="Un changement ? Écrivez ou dictez…" enterkeyhint="send">
-    <button type="button" class="mic" id="mic" aria-label="Dicter" aria-pressed="false">${IC.mic}</button>
-    <button type="button" class="send" id="send" aria-label="Envoyer le changement">${IC.send}</button>
-  </div>
+  <section class="card disc" aria-label="Discuter de mes changements"><b>Un changement ? Parlons-en d'abord</b>
+    <div class="fil" id="dfil"></div>
+    <div class="chips" id="dchoix"></div>
+    <div id="dplan"></div>
+    <div class="photos hidden" id="bande"></div>
+    <p class="listen hidden" id="etat" role="status"></p>
+    <div class="libre"><button type="button" class="mic" id="addph" aria-label="Ajouter mes photos">${IC.photo}</button><textarea class="champ" id="chg" rows="1" maxlength="1200" placeholder="Dites ce que vous voulez changer" aria-label="Votre message"></textarea><button type="button" class="mic" id="mic" aria-label="Dicter" aria-pressed="false">${IC.mic}</button><button type="button" class="send" id="send" aria-label="Envoyer">${IC.send}</button></div>
+    <button class="link hidden" id="annuler" type="button" style="margin:0">Revenir à la version d'avant</button>
+  </section>
   <div class="foot" id="ligne"></div>` : ""}`;
   afficherSite($("#pv"), p.html, "apercu_" + id, outilsEssai(id, toast));
   $("#back").onclick = () => (location.hash = "#projets");
@@ -598,17 +637,57 @@ async function ecranApercu(id, msg) {
   };
   if (!moi) return;
   if (avertir[id] && !msg) { const e = $("#errbox"); e.textContent = "Le contrôle a trouvé un point qui peut mal marcher : " + avertir[id][0].slice(0, 140) + ". Demandez à l'IA de le corriger ci-dessous."; e.classList.remove("hidden"); }
-  const inp = $("#chg"), etat = $("#etat");
-  const envoyer = () => {
-    if (reco) reco.stop();
-    const t = inp.value.trim();
-    if (t.length < 3) { inp.focus(); return; }
-    ecranConstruction(t, { id, token: moi.token, title: p.title });
-  };
-  $("#send").onclick = envoyer;
-  inp.onkeydown = (e) => { if (e.key === "Enter") envoyer(); };
-  $("#mic").onclick = () => dicter($("#mic"), inp, (t) => { etat.textContent = t; etat.classList.toggle("hidden", !t); });
+  discussion(p, moi);
   blocEnLigne(p, moi);
+}
+
+/* On parle avec l'IA, elle note les changements ; rien ne change sur le site avant « Appliquer » */
+function discussion(p, moi) {
+  const K = "imagine_disc_" + p.id, ref = { id: p.id, token: moi.token }, inp = $("#chg"), etat = $("#etat");
+  let c = store.get(K, null) || { fil: [], plan: [], choix: [] }, attend = false;
+  const dessine = () => {
+    $("#dfil").innerHTML = (c.fil.length ? "" : '<div class="bul ia">Dites-moi tout ce que vous aimeriez changer. On en discute, et je modifie tout en une seule fois quand c\'est clair. Pour vos vraies photos, touchez l\'appareil photo.</div>') + c.fil.slice(-14).map((x) => `<div class="bul ${x.de === "ia" ? "ia" : "moi"}">${esc(x.t)}</div>`).join("") + (attend ? '<div class="bul ia pense" role="status">Je réfléchis…</div>' : "");
+    $("#dchoix").innerHTML = attend ? "" : c.choix.map((x) => `<button type="button" class="chip">${esc(x)}</button>`).join("");
+    $("#dplan").innerHTML = c.plan.length ? `<div class="plan"><b>${c.plan.length} changement${c.plan.length > 1 ? "s" : ""} prévu${c.plan.length > 1 ? "s" : ""}</b><ul>${c.plan.map((x, i) => `<li><span>${esc(x)}</span><button type="button" data-i="${i}" aria-label="Retirer ce changement">×</button></li>`).join("")}</ul><button class="go" id="applique" type="button" ${attend ? "disabled" : ""}>${c.plan.length > 1 ? "Appliquer tout en une fois" : "Appliquer ce changement"}</button></div>` : "";
+    if ($("#applique")) $("#applique").onclick = appliquer;
+    store.set(K, c.fil.length ? c : null);
+  };
+  const bande = bandePhotos($("#bande"), $("#addph"), ref, (n) => dire((n.length > 1 ? "J'ai ajouté des photos : " : "J'ai ajouté une photo : ") + n.map(([k, d]) => `photo ${k} (${d})`).join(", ")));
+  async function dire(t) {
+    if (attend || !t) return;
+    if (reco) reco.stop();
+    c.fil.push({ de: "moi", t }); c.fil = c.fil.slice(-30); attend = true; inp.value = ""; inp.style.height = ""; dessine();
+    $(".pense")?.scrollIntoView({ block: "center", behavior: "smooth" });
+    let d; try { d = await appelIA({ action: "discuter", ...ref, fil: c.fil, changements: c.plan }, 50000); } catch { d = { erreur: "Connexion coupée. Réessayez." }; }
+    attend = false;
+    if (!inp.isConnected) { if (d.message) { c.fil.push({ de: "ia", t: d.message }); c.plan = d.changements; c.choix = d.choix; } store.set(K, c); return; }
+    if (d.erreur) {
+      c.fil.pop(); inp.value = t; dessine();
+      if (d.connexion) return ecranConnexion("p/" + p.id);
+      const e = $("#errbox"); e.textContent = d.erreur + (d.payer ? " Mettez votre projet en ligne pour continuer, juste en dessous." : ""); e.classList.remove("hidden"); return;
+    }
+    $("#errbox").classList.add("hidden");
+    c.fil.push({ de: "ia", t: d.message }); c.plan = d.changements; c.choix = d.choix; dessine();
+    $("#dfil").lastElementChild.scrollIntoView({ block: "center", behavior: "smooth" });
+  }
+  async function appliquer() {
+    $("#applique").disabled = true; await bande.pret; if (!inp.isConnected) return;
+    const lp = listePhotos(bande.l);
+    ecranConstruction(("Applique tous ces changements, et rien d'autre :\n" + c.plan.map((x, i) => `${i + 1}. ${x}`).join("\n")).slice(0, 2990 - lp.length) + lp, { id: p.id, token: moi.token, title: p.title });
+  }
+  $("#dchoix").onclick = (e) => { const b = e.target.closest(".chip"); if (b) dire(b.textContent); };
+  $("#dplan").onclick = (e) => { const b = e.target.closest("[data-i]"); if (!b) return; const [x] = c.plan.splice(+b.dataset.i, 1); c.fil.push({ de: "moi", t: "Finalement, ne faites pas : " + x }, { de: "ia", t: "D'accord, je l'enlève de la liste." }); dessine(); };
+  inp.oninput = () => { inp.style.height = "auto"; inp.style.height = Math.min(inp.scrollHeight + 2, 180) + "px"; };
+  $("#send").onclick = () => dire(inp.value.trim());
+  $("#mic").onclick = () => dicter($("#mic"), inp, (t) => { etat.textContent = t; etat.classList.toggle("hidden", !t); });
+  if (Date.parse(p.updated_at) && store.get("imagine_modifs", {})[p.id]) $("#annuler").classList.remove("hidden");
+  $("#annuler").onclick = async () => {
+    const b = $("#annuler"); if (!b.dataset.sur) { b.dataset.sur = 1; b.textContent = "Touchez encore pour confirmer"; return; }
+    b.disabled = true; const d = await appelIA({ action: "annuler", ...ref }, 20000).catch(() => ({ erreur: "Connexion coupée. Réessayez." }));
+    if (d.erreur) { toast(d.erreur); b.disabled = false; b.dataset.sur = ""; b.textContent = "Revenir à la version d'avant"; return; }
+    toast("Version précédente remise. Touchez à nouveau pour revenir en arrière."); ecranApercu(p.id);
+  };
+  dessine();
 }
 
 /* ---------- Messages reçus ---------- */
