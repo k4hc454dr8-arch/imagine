@@ -1,4 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { connexion, envoyer, pret } from "./courriel.ts";
 
 // Mise en ligne des projets, comptes clients et signalements.
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
@@ -26,6 +27,24 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
     const b = await req.json();
+
+    // E-mail de connexion en français, avec un code à écrire dans l'appli
+    if (b.action === "lien_connexion") {
+      if (!pret()) return json({ repli: true });
+      const email = String(b.email ?? "").trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 200) return json({ erreur: "Écrivez une adresse e-mail valide." }, 400);
+      const h = await ipHash(req), heure = new Date(Date.now() - 3600000).toISOString();
+      const { data: l } = await db.from("envois").select("created_at").eq("cible", email).gte("created_at", heure).order("id", { ascending: false });
+      const { count } = await db.from("envois").select("id", { count: "exact", head: true }).eq("ip_hash", h).gte("created_at", heure);
+      if (l?.[0] && Date.parse(l[0].created_at) > Date.now() - 45000) return json({ erreur: "Un e-mail vient déjà de partir. Attendez une minute." }, 429);
+      if ((l?.length ?? 0) >= 6 || (count ?? 0) >= 15) return json({ erreur: "Trop de demandes. Réessayez dans une heure." }, 429);
+      await db.from("envois").insert({ ip_hash: h, cible: email }).throwOnError();
+      const { data, error } = await db.auth.admin.generateLink({ type: "magiclink", email, options: { redirectTo: "https://k4hc454dr8-arch.github.io/imagine/" } });
+      if (error) throw error;
+      const m = connexion(data.properties.email_otp, data.properties.action_link);
+      try { await envoyer(email, m.sujet, m.html, m.text); } catch (e) { console.error(e); return json({ repli: true }); }
+      return json({ ok: true, code: true });
+    }
 
     // Un visiteur ouvre un site
     if (b.action === "site") {

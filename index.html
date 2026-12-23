@@ -955,8 +955,13 @@ function ecranProjets() {
   document.querySelectorAll(".item").forEach((b) => b.onclick = () => (location.hash = "#p/" + b.dataset.id));
 }
 
-const envoieLien = (email) => auth("otp?redirect_to=" + encodeURIComponent(ICI), { email, create_user: true });
-const texteErreurLien = (e) => e.code === 429 ? "Trop de demandes. Réessayez dans quelques minutes." : "L'e-mail n'a pas pu être envoyé. Réessayez plus tard.";
+// Rend true si l'e-mail contient le code (sinon, ancien e-mail avec seulement le lien)
+async function envoieLien(email) {
+  let d = null; try { d = await publier({ action: "lien_connexion", email }); } catch (e) { if (e.final) throw e; }
+  if (!d || d.repli) { await auth("otp?redirect_to=" + encodeURIComponent(ICI), { email, create_user: true }); return false; }
+  return true;
+}
+const texteErreurLien = (e) => e.final ? e.message : e.code === 429 ? "Trop de demandes. Réessayez dans quelques minutes." : "L'e-mail n'a pas pu être envoyé. Réessayez plus tard.";
 /* Après l'envoi : on dit clairement d'aller voir ses e-mails */
 let venuDuLien = false;
 async function montreCode(z) {
@@ -973,15 +978,16 @@ async function entreCode(email, code) {
   if (location.hash === ou || (!ou && !location.hash)) route(); else location.hash = ou;
 }
 function ecranMail(email, dejaCode) {
+  const parMail = !dejaCode && !!store.get("imagine_attente", null)?.code, champ = enAppli || dejaCode || parMail;
   const v = ++tour, dom = email.split("@")[1].toLowerCase();
   const boites = [[/^(gmail|googlemail)\./, "Gmail", "https://mail.google.com/"], [/^(outlook|hotmail|live|msn)\./, "Outlook", "https://outlook.live.com/mail/"], [/^(yahoo|ymail)\./, "Yahoo Mail", "https://mail.yahoo.com/"], [/^(icloud|me|mac)\./, "iCloud Mail", "https://www.icloud.com/mail"], [/^orange\.|^wanadoo\./, "Orange Mail", "https://mail.orange.fr/"], [/^free\./, "Free Mail", "https://zimbra.free.fr/"], [/^laposte\./, "La Poste Mail", "https://www.laposte.net/"], [/^sfr\./, "SFR Mail", "https://webmail.sfr.fr/"]];
   const b = boites.find((x) => x[0].test(dom));
   $("#view").innerHTML = `
   <div class="card mailok" role="status"><div class="env"><svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M4 7.5l8 6 8-6"/></svg></div>
   <h1 tabindex="-1" id="mt">Allez vite voir <span style="white-space:nowrap">vos e-mails !</span></h1>
-  <p>Votre lien de connexion est parti à<br><b>${esc(email)}</b></p>
-  ${enAppli || dejaCode ? "<ol><li>Ouvrez l'e-mail d'<b>Imagine</b> et touchez le <b>lien</b></li><li>Votre navigateur s'ouvre et affiche un <b>code</b></li><li>Revenez ici et écrivez-le</li></ol>" : "<ol><li>Ouvrez l'e-mail d'<b>Imagine</b></li><li>Touchez le <b>lien</b> dedans, une seule fois</li><li>Vous revenez ici, déjà connecté</li></ol>"}
-  <form id="fcode" class="${enAppli || dejaCode ? "" : "hidden"}"><label class="lab" for="lcode">Votre code</label><input class="champ" id="lcode" inputmode="numeric" autocomplete="one-time-code" maxlength="12" placeholder="123456"><button class="go" id="okcode">Me connecter</button></form>
+  <p>Votre ${parMail ? "code" : "lien"} de connexion est parti à<br><b>${esc(email)}</b></p>
+  ${parMail ? "<ol><li>Ouvrez l'e-mail d'<b>Imagine</b></li><li>Notez le <b>code</b> écrit en gros</li><li>Revenez ici et écrivez-le</li></ol>" : enAppli || dejaCode ? "<ol><li>Ouvrez l'e-mail d'<b>Imagine</b> et touchez le <b>lien</b></li><li>Votre navigateur s'ouvre et affiche un <b>code</b></li><li>Revenez ici et écrivez-le</li></ol>" : "<ol><li>Ouvrez l'e-mail d'<b>Imagine</b></li><li>Touchez le <b>lien</b> dedans, une seule fois</li><li>Vous revenez ici, déjà connecté</li></ol>"}
+  <form id="fcode" class="${champ ? "" : "hidden"}"><label class="lab" for="lcode">Votre code</label><input class="champ" id="lcode" inputmode="numeric" autocomplete="one-time-code" maxlength="12" placeholder="Code reçu"><button class="go" id="okcode">Me connecter</button></form>
   ${b ? `<a class="go" href="${b[2]}" target="_blank" rel="noopener">Ouvrir ${b[1]}</a>` : ""}
   <p class="petit">Rien reçu ? Regardez dans les <b>indésirables</b> (spam).</p>
   <p class="err hidden" id="merr" role="alert"></p></div>
@@ -990,13 +996,13 @@ function ecranMail(email, dejaCode) {
   const compte = (n) => { const x = $("#renvoi"); if (!x || v !== tour) return; x.disabled = n > 0; x.textContent = n > 0 ? `Renvoyer l'e-mail dans ${n} s` : "Renvoyer l'e-mail"; if (n > 0) setTimeout(() => compte(n - 1), 1000); };
   compte(60);
   $("#renvoi").onclick = async () => { $("#renvoi").disabled = true; $("#renvoi").textContent = "Envoi en cours…"; $("#merr").classList.add("hidden");
-    try { await envoieLien(email); toast("Nouvel e-mail envoyé. Utilisez le plus récent."); compte(60); }
+    try { const code = await envoieLien(email); store.set("imagine_attente", { email, date: Date.now(), code }); toast("Nouvel e-mail envoyé. Utilisez le plus récent."); compte(60); }
     catch (e) { const m = $("#merr"); if (!m) return; m.textContent = texteErreurLien(e); m.classList.remove("hidden"); compte(30); } };
   $("#fcode").onsubmit = async (e) => {
     e.preventDefault(); const c = $("#lcode").value.replace(/\D/g, ""), m = $("#merr"), k = $("#okcode"); m.classList.add("hidden");
     if (c.length < 6) { m.textContent = "Écrivez le code en entier."; return m.classList.remove("hidden"); }
     k.disabled = true; k.textContent = "Connexion…";
-    try { await entreCode(email, c); } catch (x) { if (!k.isConnected) return; k.disabled = false; k.textContent = "Me connecter"; m.textContent = x.code === 429 ? "Trop d'essais. Attendez quelques minutes." : x.code ? "Ce code n'est pas bon ou a expiré. Touchez à nouveau « Afficher mon code » dans le navigateur." : "Connexion impossible, réessayez."; m.classList.remove("hidden"); }
+    try { await entreCode(email, c); } catch (x) { if (!k.isConnected) return; k.disabled = false; k.textContent = "Me connecter"; m.textContent = x.code === 429 ? "Trop d'essais. Attendez quelques minutes." : x.code ? "Ce code n'est pas bon ou a expiré. " + (parMail ? "Prenez celui de l'e-mail le plus récent." : "Touchez à nouveau « Afficher mon code » dans le navigateur.") : "Connexion impossible, réessayez."; m.classList.remove("hidden"); }
   };
   if (dejaCode) { $("#mt").textContent = "Entrez votre code"; $(".mailok > p").innerHTML = `Pour le compte<br><b>${esc(email)}</b>`; }
   $("#autre").onclick = () => { store.set("imagine_attente", null); ecranCompte("", !!store.get("imagine_suite", null)); };
@@ -1034,7 +1040,7 @@ function ecranCompte(msg, avant) {
     const email = $("#em").value.trim();
     if (!/^\S+@\S+\.\S+$/.test(email)) return dit("Écrivez une adresse e-mail valide.");
     $("#envoi").disabled = true; $("#envoi").textContent = "Envoi en cours…"; dit("");
-    try { await envoieLien(email); store.set("imagine_attente", { email, date: Date.now() }); ecranMail(email); }
+    try { const code = await envoieLien(email); store.set("imagine_attente", { email, date: Date.now(), code }); ecranMail(email); }
     catch (e) { if (!$("#envoi")) return; $("#envoi").disabled = false; $("#envoi").textContent = "Se connecter"; dit(texteErreurLien(e)); }
   };
 }
@@ -1046,7 +1052,7 @@ function route() {
   if (h === "projets") return ecranProjets();
   if (h === "baguette") return ecranBaguette();
   if (h === "messages") return ecranMessages();
-  if (h === "compte") { const a = attenteCode(); return a ? ecranMail(a, enAppli) : ecranCompte(); }
+  if (h === "compte") { const a = attenteCode(); return a ? ecranMail(a, enAppli && !store.get("imagine_attente", null).code) : ecranCompte(); }
   ecranCreer();
 }
 document.querySelectorAll("nav.bar button").forEach((b) => b.onclick = () => (location.hash = b.dataset.go === "creer" ? "" : "#" + b.dataset.go));
