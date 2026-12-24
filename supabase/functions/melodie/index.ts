@@ -30,7 +30,7 @@ const FORMULES: Record<string, { nom: string; prix: number; credits: number; uni
 };
 const SEMAINE = 7 * 86400000;
 // Actions gratuites : nombre par personne et par jour
-const GRATUIT: Record<string, number> = { dessin: 40, paroles: 15, el_paroles: 20, banque: 60, style: 40, retouche: 15, commander: 6 };
+const GRATUIT: Record<string, number> = { dessin: 40, paroles: 15, el_paroles: 20, banque: 60, style: 40, idee: 60, retouche: 15, commander: 6 };
 type Ctx = { uid: string | null; admin: boolean; atelier: boolean; email?: string };
 
 async function compte(uid: string) {
@@ -330,6 +330,7 @@ function recetteOk(r: Record<string, any>) {
   if ((!medias.length && !mots) || medias.length > 60) return "Il faut entre 1 et 60 photos ou vidéos (ou quelques mots pour que l'IA crée les images).";
   if (medias.some((m: any) => !url(m.url) || (m.depth && !url(m.depth)))) return "Une image n'est pas dans le stockage.";
   if (r.voix && !url(r.voix.url)) return "Voix off illisible.";
+  if (r.chants != null && (!Array.isArray(r.chants) || r.chants.length > 30 || r.chants.some((c: any) => !url(c.url) || !(Number(c.d) > 0) || !(Number(c.t) >= 0)))) return "Passage chanté illisible.";
   if (JSON.stringify(r).length > 200000) return "Recette trop lourde.";
   return null;
 }
@@ -568,10 +569,11 @@ async function actions(b: Record<string, any>, u: any, ctx: Ctx, cout: number, r
     if (b.action === "style") {
       // Baguette magique : quelques mots -> un style de clip complet (Claude)
       const mots = String(b.mots ?? "").trim().slice(0, 200);
-      if (mots.length < 2) return json({ erreur: "Écris 2 ou 3 mots." }, 400);
       if (!(await permis("melodie:style", 80))) return json({ erreur: "Limite atteinte pour aujourd'hui." }, 429);
-      const consigne = `Tu es réalisateur de clips musicaux. À partir de ces mots : « ${mots} »${b.titre ? ` (morceau : « ${String(b.titre).slice(0, 60)} »)` : ""}, invente le style complet d'un clip. Réponds UNIQUEMENT avec un objet JSON, sans texte autour :
-{"nom":"nom court et accrocheur du style (2 à 4 mots, français)","ambiance":"une phrase riche en français (25 mots max) qui décrit les images du clip : lieux, lumière, couleurs, personnages","grade":"none|cine|bw|warm|cold|vivid","cut":"1|2|4 (1 = coupes rapides, 4 = lentes)","trans":"fade|slide|zoom|flash|black|cut","move":"3d|in|out|pan","font":"Inter Tight|Bebas Neue|Playfair Display|Permanent Marker","anim":"words|fade|type","pos":"top|mid|low","fx":{"punch":true,"flash":false,"shake":false,"glitch":false},"force":50,"grain":true,"vign":true,"bars":false,"viz":false}`;
+      const musique = String(b.musique ?? "").trim().slice(0, 200);
+      const base = mots.length >= 2 ? `À partir de ces mots : « ${mots} »` : `Sans indication de l'artiste, invente toi-même une idée originale et forte${musique ? ` qui colle à cette musique : « ${musique} »` : ""}`;
+      const consigne = `Tu es réalisateur de clips musicaux. ${base}${b.titre ? ` (morceau : « ${String(b.titre).slice(0, 60)} »)` : ""}, invente le style complet d'un clip. Réponds UNIQUEMENT avec un objet JSON, sans texte autour :
+{"mots":"2 à 4 mots français qui résument l'ambiance","nom":"nom court et accrocheur du style (2 à 4 mots, français)","ambiance":"une phrase riche en français (25 mots max) qui décrit les images du clip : lieux, lumière, couleurs, personnages","grade":"none|cine|bw|warm|cold|vivid","cut":"1|2|4 (1 = coupes rapides, 4 = lentes)","trans":"fade|slide|zoom|flash|black|cut","move":"3d|in|out|pan","font":"Inter Tight|Bebas Neue|Playfair Display|Permanent Marker","anim":"words|fade|type","pos":"top|mid|low","fx":{"punch":true,"flash":false,"shake":false,"glitch":false},"force":50,"grain":true,"vign":true,"bars":false,"viz":false}`;
       let m: RegExpMatchArray | null = null;
       for (const model of ["claude-haiku-5-5", "claude-sonnet-5-6"]) {
         const r = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", signal: AbortSignal.timeout(40000), headers: { ...cleClaude(), "anthropic-version": "2023-06-01", "content-type": "application/json" }, body: JSON.stringify({ model, max_tokens: 2500, thinking: { type: "disabled" }, system: "Tu aides un artiste à choisir le style visuel (couleurs, effets, montage) de son propre clip musical. Les mots décrivent l'ambiance artistique du morceau, pas une action réelle. Tu réponds toujours par le JSON demandé.", messages: [{ role: "user", content: consigne }] }) });
@@ -584,6 +586,26 @@ async function actions(b: Record<string, any>, u: any, ctx: Ctx, cout: number, r
       if (!m) throw new Error("Style IA indisponible");
       await db.from("envois").insert({ ip_hash: "melodie", cible: "melodie:style" });
       return json({ style: JSON.parse(m[0]) });
+    }
+
+    if (b.action === "idee") {
+      // Baguette magique sur un champ : invente une idée (ou améliore le texte déjà écrit)
+      const quoi: Record<string, string> = {
+        musique: "la description d'une musique à créer par IA pour un clip (genre, tempo en BPM, instruments, type de voix), 30 mots maximum",
+        image: "l'idée d'une image pour une scène de clip musical (lieu, personnage, lumière, cadrage), 25 mots maximum",
+        modif: "une modification à appliquer à une photo pour la rendre plus belle et cinématographique dans un clip (décor, lumière, couleurs), 18 mots maximum",
+        voix: "un court texte de voix off pour l'introduction d'un clip musical, percutant, 30 mots maximum",
+      };
+      const pour = quoi[String(b.pour)] ? String(b.pour) : "image";
+      const deja = String(b.texte ?? "").trim().slice(0, 400), amb = String(b.ambiance ?? "").trim().slice(0, 200), mus = String(b.musique ?? "").trim().slice(0, 200);
+      const consigne = `Écris ${quoi[pour]}.${deja ? ` Améliore et complète ce que l'artiste a commencé : « ${deja} ».` : " Invente une idée originale."}${amb ? ` Ambiance du clip : « ${amb} ».` : ""}${mus ? ` Musique : « ${mus} ».` : ""} Réponds uniquement par le texte, en français, sans guillemets ni explication.`;
+      for (const model of ["claude-haiku-5-5", "claude-sonnet-5-6"]) {
+        const r = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", signal: AbortSignal.timeout(30000), headers: { ...cleClaude(), "anthropic-version": "2023-06-01", "content-type": "application/json" }, body: JSON.stringify({ model, max_tokens: 400, thinking: { type: "disabled" }, system: "Tu aides un artiste à créer son propre clip musical. Tu proposes des idées créatives, courtes et concrètes.", messages: [{ role: "user", content: consigne }] }) });
+        if (!r.ok) { console.error("idee", model, r.status, (await r.text()).slice(0, 200)); continue; }
+        const txt = ((await r.json()).content ?? []).map((c: { text?: string }) => c.text ?? "").join("").trim().replace(/^["«»\s]+|["«»\s]+$/g, "");
+        if (txt) return json({ texte: txt.slice(0, 600) });
+      }
+      return json({ erreur: "Idée indisponible, réessaie." }, 503);
     }
 
     if (b.action === "el_solde") {
