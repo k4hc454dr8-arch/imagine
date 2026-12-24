@@ -139,7 +139,7 @@ nav.bar button[aria-current=page]{font-weight:700;color:var(--accentText)}
 .pill.mid{justify-content:center;min-height:48px;padding:0 14px}.foot .go{flex:none}.card .go{flex:none}
 .hidden{display:none!important}
 /* ---------- Relief 3D : mêmes formes et mêmes polices, couleurs plus vives ---------- */
-:root{--bg:#fdf1e0;--bg2:#ffd9ae;--surface:#fffdf9;--border:#efcfa6;--text:#2b170a;--muted:#6a4a33;--faint:#7a573d;--accent:#cf470e;--accentText:#b03606;--stepBg:#ffe2c2;--haut:#e0560f;--bas:#bd3a06;--bord:#8a2803;--sol:#e7bd8c;--ombre:rgba(150,70,10,.22);--lueur:rgba(255,255,255,.95);--or:#ffb01f;--or2:#e07b00;--fruit:#c2255c;--fruit2:#7d1238}
+:root{--bg:#fdf1e0;--bg2:#ffd9ae;--surface:#fffdf9;--border:#efcfa6;--text:#2b170a;--muted:#6a4a33;--faint:#7a573d;--accent:#cf470e;--accentText:#b03606;--stepBg:#ffe2c2;--haut:#cb470a;--bas:#bd3a06;--bord:#8a2803;--sol:#e7bd8c;--ombre:rgba(150,70,10,.22);--lueur:rgba(255,255,255,.95);--or:#ffb01f;--or2:#e07b00;--fruit:#c2255c;--fruit2:#7d1238}
 [data-theme=sombre]{--bg:#0c0b16;--bg2:#231a4d;--surface:#1b1a2b;--border:#37345a;--text:#f7f6ff;--muted:#b9b6d3;--faint:#a6a3c4;--accent:#c6f24e;--accentText:#cdf761;--stepBg:#2b2947;--haut:#dcff6e;--bas:#a9d72c;--bord:#6c8f10;--sol:#0a0914;--ombre:rgba(0,0,0,.55);--lueur:rgba(255,255,255,.10);--or:#ffd23f;--or2:#e08a00;--fruit:#9b6bff;--fruit2:#4a1fb8}
 [data-theme=minimal]{--bg:#f7f5ff;--bg2:#d9d1ff;--surface:#fff;--border:#d5cdf7;--text:#150d33;--muted:#4f4870;--faint:#5f5782;--accent:#5b3df5;--accentText:#4a2be0;--stepBg:#e6e0ff;--haut:#6d50ff;--bas:#4a2be0;--bord:#2f16a3;--sol:#c3b8f5;--ombre:rgba(70,40,190,.20);--lueur:#fff;--or:#ff9f43;--or2:#e8590c;--fruit:#f0449a;--fruit2:#a3195f}
 html{background:var(--bg)}
@@ -147,6 +147,8 @@ body{background:radial-gradient(120% 60% at 100% 0,var(--bg2),transparent 62%),r
 .card,.steps,.item,.msg,.ask,.frame,.adr{background:linear-gradient(180deg,var(--surface),color-mix(in srgb,var(--surface) 90%,var(--bg2)));border-color:var(--border);box-shadow:inset 0 2px 0 var(--lueur),0 5px 0 var(--sol),0 16px 28px var(--ombre)}
 .frame{background:#fff}
 .go,.send{background:linear-gradient(180deg,var(--haut),var(--bas));box-shadow:inset 0 2px 0 rgba(255,255,255,.38),inset 0 -2px 0 rgba(0,0,0,.10),0 5px 0 var(--bord),0 12px 20px var(--ombre);transition:transform .09s,box-shadow .09s}
+#home{display:inline-flex;align-items:center;min-height:44px}.url{min-height:44px;align-content:center}
+@media (max-width:359px){#theme{font-size:0;gap:0;padding:0 14px}#connex{white-space:nowrap}}
 .go{margin-bottom:5px;text-shadow:0 1px 0 rgba(0,0,0,.18)}[data-theme=sombre] .go{text-shadow:none}
 .pill,.round,.mic,.chip:not(:disabled),.msg .act a,.msg .act button{background:linear-gradient(180deg,var(--surface),var(--stepBg));border-color:var(--border);box-shadow:inset 0 1.5px 0 var(--lueur),0 3px 0 var(--sol),0 6px 10px var(--ombre);transition:transform .09s,box-shadow .09s}
 .go:active,.send:active{transform:translateY(4px);box-shadow:inset 0 2px 0 rgba(255,255,255,.25),0 1px 0 var(--bord),0 3px 6px var(--ombre)}
@@ -733,10 +735,14 @@ function ecranConstruction(idee, modif, reprise) {
 
 async function ecranApercu(id, msg) {
   setNav("projets");
-  const moi = mine().find((x) => x.id === id);
-  $("#view").innerHTML = `<p class="note">Chargement…</p>`;
+  const moi = mine().find((x) => x.id === id), v = tour, enc = enRoute();
+  // Création ou changement fini pendant l'absence : on passe d'abord par le contrôle final
+  if (enc?.id === id && !msg) return ecranConstruction(enc.idee, enc.modif, enc);
+  $("#view").innerHTML = `<p class="note" id="charge" role="status">Chargement…</p>`;
+  setTimeout(() => { if (v === tour && $("#charge")) $("#charge").textContent = "L'IA choisit les photos de votre site… Cela prend jusqu'à une minute, une seule fois."; }, 5000);
   let p;
-  try { p = await voir(id); } catch (e) { $("#view").innerHTML = `<p class="empty">${esc(e.message)}</p>`; return; }
+  try { p = await voir(id); } catch (e) { if (v !== tour) return; $("#view").innerHTML = `<p class="empty">${esc(e.message)}</p>`; return; }
+  if (v !== tour) return; // la personne est passée à un autre écran entre-temps
   const fx = store.get("imagine_faits", null), faits = fx && fx.id === id && fx.ok && !msg ? fx.l : null;
   if (faits) store.set("imagine_faits", null);
   $("#view").innerHTML = `
@@ -1173,7 +1179,7 @@ async function blocDomaine(p, paye, actif) {
 async function surveiller(p, moi) {
   const op = async (b) => { const d = await (await fetch(BASE + "donnees", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: p.id, token: moi.token, ...b }) })).json(); if (d.erreur) throw new Error(d.erreur); return d.r; };
   const z = $("#modere");
-  let d; try { d = await op({ op: "admin_lister" }); } catch { return; }
+  let d; try { d = await op({ op: "admin_lister" }); } catch { return; } if (!d) return;
   if (!z.isConnected) return;
   const court = (o) => Object.values(o || {}).filter((x) => typeof x === "string" && x).join(" · ").slice(0, 160) || "(sans texte)";
   z.innerHTML = `<details class="msg"><summary><b>Publications des visiteurs</b> · ${d.membres} membre${d.membres > 1 ? "s" : ""}</summary>${d.elements.map((e) => `<div class="pub" data-e="${e.id}" data-v="${esc(e.auteur.id)}"><p><b>${esc(e.auteur.pseudo)}</b> ${esc(court(e.objet))}</p><div class="act"><button type="button" data-a="admin_supprimer">Supprimer</button><button type="button" data-a="admin_bloquer">Exclure ce membre</button></div></div>`).join("") || '<p class="lab">Rien pour l\'instant.</p>'}</details>`;

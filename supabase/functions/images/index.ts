@@ -186,10 +186,24 @@ Deno.serve(async (req) => {
     if (p?.owner && !permis) { const { data: u } = await db.auth.getUser((req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "")); permis = u.user?.id === p.owner; }
     if (!p || !permis) return json({ erreur: "Projet introuvable." }, 404);
     if (!p.html || !/(banque|creation):\/\//.test(p.html)) return json({ ok: true, change: false });
-    const c = await creer(p.html, p.id), r = await remplir(c.html, p.id);
-    if (r.html === p.html) return json({ ok: true, change: false });
+    // Une seule pose à la fois : si la page est rechargée pendant ce temps, on attend le résultat au lieu de tout refaire
+    const verrou = "pose:" + p.id, { data: occupe } = await db.from("envois").select("id").eq("cible", verrou).gte("created_at", new Date(Date.now() - 100000).toISOString()).limit(1);
+    if (occupe?.length) {
+      for (const fin = Date.now() + 95000; Date.now() < fin;) {
+        await new Promise((ok) => setTimeout(ok, 3000));
+        const { data: x } = await db.from("projects").select("html,updated_at").eq("id", p.id).single();
+        if (x?.updated_at !== p.updated_at || x?.html !== p.html) return json({ ok: true, change: true });
+        const { data: v } = await db.from("envois").select("id").eq("cible", verrou).limit(1); if (!v?.length) return json({ ok: true, change: true });
+      }
+      return json({ ok: true, change: false });
+    }
+    const { data: pose } = await db.from("envois").insert({ ip_hash: "photos", cible: verrou }).select("id").single();
+    const libere = () => db.from("envois").delete().eq("id", pose?.id ?? 0).then(() => {}, () => {});
+    let c, r; try { c = await creer(p.html, p.id); r = await remplir(c.html, p.id); } catch (e) { await libere(); throw e; }
+    if (r.html === p.html) { await libere(); return json({ ok: true, change: false }); }
     // Ne touche à rien si le site a changé entre-temps
     const { data: fait } = await db.from("projects").update({ html: r.html }).eq("id", p.id).eq("updated_at", p.updated_at).select("id").maybeSingle();
+    await libere();
     return json({ ok: true, change: !!fait, total: r.total, posees: r.posees, dessins: c.faits });
   } catch (e) {
     console.error(e);
