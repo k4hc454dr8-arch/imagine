@@ -132,6 +132,26 @@ async function retoucheOA(image: string, consigne: string, sens: string) {
   return await lireOA(await fetch("https://api.openai.com/v1/images/edits", { method: "POST", signal: AbortSignal.timeout(120000), headers: { Authorization: "Bearer " + OA() }, body: f }));
 }
 
+// Runway : une seule clé pour les IA payantes (images de ChatGPT, vidéos à partir d'une photo). Payé avec le crédit Runway.
+const RW = () => (Deno.env.get("RUNWAY_API_KEY") ?? "").trim();
+const COUT = { image: 5, video: 16 };
+async function rw(chemin: string, corps?: unknown) {
+  const r = await fetch("https://api.dev.runwayml.com" + chemin, { method: corps ? "POST" : "GET", signal: AbortSignal.timeout(30000), headers: { Authorization: "Bearer " + RW(), "X-Runway-Version": "2024-11-06", ...(corps ? { "content-type": "application/json" } : {}) }, body: corps ? JSON.stringify(corps) : undefined });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error("Runway " + r.status + " " + JSON.stringify(d).slice(0, 300));
+  return d;
+}
+async function solde() { return Number((await rw("/v1/organization")).creditBalance ?? 0); }
+async function lancer(type: "image" | "video", chemin: string, corps: unknown) {
+  if (!RW()) throw new Error("PAS_DE_CLE");
+  const s = await solde();
+  if (s < COUT[type]) return { erreur: `Crédit Runway insuffisant : il reste ${s} crédits, il en faut ${COUT[type]}. Recharge sur dev.runwayml.com.`, solde: s };
+  const t = await rw(chemin, corps);
+  await db.from("melodie_taches").insert({ id: t.id, type, cout: COUT[type] });
+  return { tache: t.id, cout: COUT[type], solde: s };
+}
+const RATIO_IMG: Record<string, string> = { portrait: "1088:1920", paysage: "1920:1088", carre: "1920:1920" };
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
@@ -193,9 +213,61 @@ Deno.serve(async (req) => {
       await db.from("envois").insert({ ip_hash: "melodie", cible: "melodie:paroles" });
       return json(await x.json());
     }
+    if (b.action === "rw_solde") {
+      if (!RW()) return json({ cle: false });
+      return json({ cle: true, solde: await solde(), cout: COUT });
+    }
+
+    if (b.action === "rw_image") {
+      // Image de qualité ChatGPT : à partir d'une description, ou en modifiant une photo (référence)
+      const texte = String(b.texte ?? "").trim().slice(0, 1500), sens = RATIO_IMG[b.sens] ? b.sens : "portrait";
+      if (texte.length < 3) return json({ erreur: "Décrivez l'image en quelques mots." }, 400);
+      const ref = typeof b.image === "string" && /^data:image\/(jpeg|png|webp);base64,/.test(b.image) && b.image.length < 4000000 ? b.image : null;
+      const prompt = ref ? `${texte}. Keep the same people, faces and identity as in the reference photo. Photorealistic, cinematic music video look, no text.` : `Cinematic music video still: ${texte}. Dramatic lighting, rich colors, high detail, no text, no letters, no watermark.`;
+      const r = await lancer("image", "/v1/text_to_image", { model: "gpt_image_2", promptText: prompt, ratio: RATIO_IMG[sens], quality: "medium", outputCount: 1, ...(ref ? { referenceImages: [{ uri: ref }] } : {}) });
+      return json(r, r.erreur ? 402 : 200);
+    }
+
+    if (b.action === "rw_video") {
+      // Fait bouger une photo : vidéo de 5 secondes (modèle économique, 720p)
+      const image = String(b.image ?? "");
+      if (!/^data:image\/(jpeg|png|webp);base64,/.test(image) || image.length > 4000000) return json({ erreur: "Photo illisible ou trop lourde." }, 400);
+      const texte = String(b.texte ?? "").trim().slice(0, 1000) || "subtle cinematic camera movement, natural motion of the people, music video";
+      const r = await lancer("video", "/v1/image_to_video", { model: "grok_imagine_1_5_lite", promptImage: [{ uri: image, position: "first" }], promptText: texte, duration: 5, ratio: "auto_720p" });
+      return json(r, r.erreur ? 402 : 200);
+    }
+
+    if (b.action === "rw_suivi") {
+      const id = String(b.id ?? "");
+      const { data: t } = await db.from("melodie_taches").select("*").eq("id", id).maybeSingle();
+      if (!t) return json({ erreur: "Tâche inconnue." }, 404);
+      if (t.url) return json({ fini: true, url: t.url, type: t.type });
+      if (t.erreur) return json({ fini: true, erreur: t.erreur });
+      const d = await rw("/v1/tasks/" + id);
+      if (d.status === "SUCCEEDED" && d.output?.[0]) {
+        const f = await fetch(d.output[0], { signal: AbortSignal.timeout(60000) });
+        if (!f.ok) throw new Error("Runway sortie " + f.status);
+        const ct = f.headers.get("content-type") ?? (t.type === "video" ? "video/mp4" : "image/png");
+        const ext = ct.includes("mp4") ? "mp4" : ct.includes("jpeg") ? "jpg" : ct.includes("webp") ? "webp" : "png";
+        const chemin = `${t.type}/${id}.${ext}`;
+        const { error } = await db.storage.from("melodie").upload(chemin, await f.arrayBuffer(), { contentType: ct.split(";")[0], upsert: true, cacheControl: "31536000" });
+        if (error) throw error;
+        const url = db.storage.from("melodie").getPublicUrl(chemin).data.publicUrl;
+        await db.from("melodie_taches").update({ url }).eq("id", id);
+        return json({ fini: true, url, type: t.type });
+      }
+      if (d.status === "FAILED" || d.status === "CANCELLED") {
+        const e = /moderation|safety|content/i.test(String(d.failureCode ?? "") + d.failure) ? "Runway a refusé cette demande (règles de contenu). Essaie une autre photo ou une autre phrase." : "La création a échoué chez Runway. Réessaie.";
+        await db.from("melodie_taches").update({ erreur: e }).eq("id", id);
+        return json({ fini: true, erreur: e });
+      }
+      return json({ fini: false, progres: Math.round((d.progress ?? 0) * 100), statut: d.status });
+    }
+
     return json({ erreur: "Action inconnue." }, 400);
   } catch (e) {
     console.error(e);
-    return json({ erreur: /Retouche|Cloudflare/.test((e as Error).message) ? "La retouche IA ne répond pas, réessayez dans un moment." : "Le service d'images ne répond pas, réessayez." }, 500);
+    if ((e as Error).message === "PAS_DE_CLE") return json({ erreur: "La clé Runway n'est pas installée." }, 400);
+    return json({ erreur: /Runway/.test((e as Error).message) ? "Runway ne répond pas, réessaie dans un moment." : /Retouche|Cloudflare/.test((e as Error).message) ? "La retouche IA ne répond pas, réessayez dans un moment." : "Le service d'images ne répond pas, réessayez." }, 500);
   }
 });
