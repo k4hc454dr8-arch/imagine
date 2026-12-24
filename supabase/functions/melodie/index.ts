@@ -114,6 +114,24 @@ async function retoucher(image: string, consigne: string, force: number) {
   return await x!.arrayBuffer();
 }
 
+// OpenAI (la même IA d'images que ChatGPT) : utilisée si la clé OPENAI_API_KEY est présente, sinon on reste sur l'IA gratuite.
+const OA = () => (Deno.env.get("OPENAI_API_KEY") ?? "").trim();
+const tailleOA = (sens: string) => sens === "paysage" ? "1536x1024" : sens === "carre" ? "1024x1024" : "1024x1536";
+async function lireOA(r: Response) {
+  const d = await r.json().catch(() => null);
+  if (!r.ok || !d?.data?.[0]?.b64_json) throw new Error("OpenAI " + r.status + " " + JSON.stringify(d?.error ?? d).slice(0, 300));
+  return Uint8Array.from(atob(d.data[0].b64_json), (c) => c.charCodeAt(0));
+}
+async function dessinOA(prompt: string, sens: string) {
+  return await lireOA(await fetch("https://api.openai.com/v1/images/generations", { method: "POST", signal: AbortSignal.timeout(120000), headers: { Authorization: "Bearer " + OA(), "content-type": "application/json" }, body: JSON.stringify({ model: "gpt-image-1-mini", prompt, size: tailleOA(sens), quality: "medium", n: 1 }) }));
+}
+async function retoucheOA(image: string, consigne: string, sens: string) {
+  const f = new FormData();
+  f.append("model", "gpt-image-1-mini"); f.append("prompt", consigne + ". Keep the same people and faces, photorealistic."); f.append("size", tailleOA(sens)); f.append("quality", "medium");
+  f.append("image[]", new Blob([Uint8Array.from(atob(image), (c) => c.charCodeAt(0))], { type: "image/jpeg" }), "photo.jpg");
+  return await lireOA(await fetch("https://api.openai.com/v1/images/edits", { method: "POST", signal: AbortSignal.timeout(120000), headers: { Authorization: "Bearer " + OA() }, body: f }));
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
@@ -141,7 +159,9 @@ Deno.serve(async (req) => {
       const prompt = `Cinematic music video still: ${idee}. ${sens}, dramatic lighting, rich colors, high detail, no text, no letters, no watermark, no logo.`;
       const chemin = `melodie/creation/${await hex(prompt + "|" + (b.graine ?? ""))}.jpg`, adresse = pub(chemin);
       if (!(await fetch(adresse, { method: "HEAD" })).ok) {
-        const im = await dessiner(prompt);
+        let im: ArrayBuffer | Uint8Array | null = null;
+        if (OA()) { try { im = await dessinOA(prompt, b.sens); } catch (e) { console.error(e); } }
+        if (!im) im = await dessiner(prompt);
         const { error } = await db.storage.from("photos").upload(chemin, im, { contentType: "image/jpeg", upsert: true, cacheControl: "31536000" });
         if (error) throw error;
         await db.from("envois").insert([{ ip_hash: "melodie", cible: "melodie:dessin" }, { ip_hash: "melodie", cible: "dessins" }]);
@@ -155,7 +175,9 @@ Deno.serve(async (req) => {
       if (consigne.length < 3) return json({ erreur: "Dites ce que l'IA doit changer sur la photo." }, 400);
       if (image.length < 1000 || image.length > 1400000) return json({ erreur: "Photo illisible ou trop lourde." }, 400);
       if (!(await permis("melodie:retouche", 40))) return json({ erreur: "Limite de retouches gratuites atteinte pour aujourd'hui. Réessayez demain." }, 429);
-      const png = await retoucher(image, consigne, Number(b.force) || 0.6);
+      let png: ArrayBuffer | Uint8Array | null = null;
+      if (OA()) { try { png = await retoucheOA(image, consigne, b.sens); } catch (e) { console.error(e); } }
+      if (!png) png = await retoucher(image, consigne, Number(b.force) || 0.6);
       const chemin = `melodie/retouche/${await hex(image.slice(0, 5000) + consigne + Date.now())}.png`;
       const { error } = await db.storage.from("photos").upload(chemin, png, { contentType: "image/png", upsert: true, cacheControl: "31536000" });
       if (error) throw error;
