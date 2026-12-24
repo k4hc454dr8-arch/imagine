@@ -241,6 +241,35 @@
         setTimeout(() => parent.postMessage({ imagine: "controle_fini" }, "*"), 600);
       }, 1200));
     }
+    // Produits épuisés (dits par le commerçant à son employé) : signe « Épuisé » et boutons bloqués, dans n'importe quel site
+    if (!controle) {
+      let noms = [], faits = [], obs = null, retard = null;
+      const simple = (t) => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[’`]/g, "'").replace(/\s+/g, " ").trim();
+      const defais = () => { for (const f of faits.splice(0)) try { f(); } catch (e) {} };
+      const bloque = (b) => {
+        if (b.dataset.imagineEpuise) return; const av = [b.style.opacity, b.style.pointerEvents, b.getAttribute("aria-disabled"), b.disabled];
+        b.dataset.imagineEpuise = "1"; b.style.opacity = ".4"; b.style.pointerEvents = "none"; b.setAttribute("aria-disabled", "true"); if ("disabled" in b && b.tagName !== "A") b.disabled = true;
+        faits.push(() => { delete b.dataset.imagineEpuise; b.style.opacity = av[0]; b.style.pointerEvents = av[1]; av[2] === null ? b.removeAttribute("aria-disabled") : b.setAttribute("aria-disabled", av[2]); if ("disabled" in b) b.disabled = av[3]; });
+      };
+      const marque = () => {
+        if (!document.body) return; if (obs) obs.disconnect(); defais();
+        if (noms.length) {
+          const w = document.createTreeWalker(document.body, 4), l = []; while (w.nextNode()) { const n = w.currentNode, s = simple(n.data); if (s && noms.includes(s) && !n.parentElement.closest("script,style,nav,option,[data-imagine-badge]")) l.push(n); }
+          for (const o of document.querySelectorAll("option")) { const s = simple(o.textContent); if (!o.disabled && noms.some((n) => s === n || s.startsWith(n) && !/^ ?[a-z]/.test(s.slice(n.length)))) { const t = o.textContent; o.disabled = true; o.textContent = t + " (épuisé)"; faits.push(() => { o.disabled = false; o.textContent = t; }); } }
+          for (const n of l) {
+            const p = n.parentElement, b = document.createElement("span"); b.dataset.imagineBadge = "1"; b.textContent = "Épuisé"; b.style.cssText = "display:inline-block;margin:0 0 0 8px;padding:2px 9px;border-radius:12px;background:#7a1f1f;color:#fff;font:700 12px/1.5 system-ui,sans-serif;letter-spacing:0;text-transform:none;vertical-align:middle;white-space:nowrap";
+            n.after(b); faits.push(() => b.remove());
+            // La carte du produit : le plus petit bloc qui contient un bouton, sans déborder sur les autres produits
+            const act = "button,a[href],input,select,[role=button]"; let c = p.closest("button,label,a[href]") || p, k = 0;
+            while (c && c !== document.body && !c.matches(act) && !c.querySelector(act) && k++ < 6) c = c.parentElement;
+            if (!c || c === document.body || /^(MAIN|SECTION|FORM|HEADER|FOOTER|NAV)$/.test(c.tagName) && c.querySelectorAll(act).length > 6) continue;
+            const e = c.matches(act) ? [c] : [...c.querySelectorAll(act)]; if (e.length <= 6) e.filter((x) => x.tagName !== "A" || /command|ajout|reserv|panier|achet/.test(simple(x.textContent))).forEach(bloque);
+          }
+        }
+        if (noms.length) { obs = obs || new MutationObserver(() => { clearTimeout(retard); retard = setTimeout(marque, 120); }); obs.observe(document.body, { childList: true, subtree: true, characterData: true }); }
+      };
+      addEventListener("message", (e) => { if (e.source === parent && e.data && e.data.imagine === "vie") { noms = (e.data.ruptures || []).map(simple).filter(Boolean); if (document.readyState === "loading") addEventListener("DOMContentLoaded", marque, { once: true }); else marque(); } });
+    }
     // Formulaire classique qui n'appelle pas la fonction ci-dessus : on transmet ses champs automatiquement,
     // seulement s'il demande un téléphone ou un e-mail (sinon c'est une liste ou un outil, pas un message).
     addEventListener("submit", (e) => {
@@ -259,6 +288,13 @@
     }, true);
     addEventListener("submit", (e) => { if (!e.defaultPrevented) e.preventDefault(); });
   };
+  // Annonces et ruptures posées par l'employé : v = { annonces: [texte], ruptures: [nom] }
+  window.majVie = function (iframe, v) {
+    iframe.vie = v || { annonces: [], ruptures: [] };
+    let z = iframe.previousElementSibling; if (!z || !z.classList.contains("annonces")) { if (!iframe.vie.annonces.length) z = null; else { z = document.createElement("div"); z.className = "annonces"; z.setAttribute("role", "status"); z.style.cssText = "flex:none;background:#ffe08a;color:#2d1c00;font:600 15px/1.4 system-ui,sans-serif;text-align:center;padding:9px 14px"; iframe.before(z); } }
+    if (z) { z.textContent = ""; z.hidden = !iframe.vie.annonces.length; for (const t of iframe.vie.annonces) { const p = document.createElement("p"); p.style.margin = "2px 0"; p.textContent = "📢 " + t; z.append(p); } }
+    if (iframe.contentWindow) iframe.contentWindow.postMessage({ imagine: "vie", ruptures: iframe.vie.ruptures }, "*");
+  };
   window.afficherSite = function (iframe, html, cle, outils, controle) {
     const k = "imagine_mem_" + cle; let init = {};
     try { init = (!controle && JSON.parse(localStorage.getItem(k))) || {}; } catch (e) {}
@@ -273,6 +309,7 @@
       }
       if (e.data.imagine === "lien" && !controle && /^(tel|mailto|sms):/i.test(e.data.h)) location.href = e.data.h;
     });
+    if (!controle) iframe.addEventListener("load", () => majVie(iframe, iframe.vie));
     iframe.setAttribute("sandbox", controle ? "allow-scripts allow-forms" : "allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox");
     iframe.srcdoc = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (m) => m + code) : code + html;
   };

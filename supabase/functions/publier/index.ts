@@ -1,6 +1,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { connexion, envoyer, pourClient, pourPatron, pret, retrouver } from "./courriel.ts";
 import { remplaceTexte } from "./texte.ts";
+import { epuise, vieDe } from "./vie.ts";
 
 // Mise en ligne des projets, comptes clients et signalements.
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
@@ -96,11 +97,17 @@ Deno.serve(async (req) => {
 
     // Un visiteur ouvre un site
     if (b.action === "site") {
-      const { data } = await db.from("projects").select("publie_html,publie_titre,suspendu,actif_jusqua").eq("slug", String(b.slug || "")).maybeSingle();
+      const { data } = await db.from("projects").select("id,publie_html,publie_titre,suspendu,actif_jusqua").eq("slug", String(b.slug || "")).maybeSingle();
       if (!data?.publie_html) return json({ erreur: "Ce site n'existe pas ou n'est plus en ligne." }, 404);
       if (data.suspendu) return json({ erreur: "Ce site a été suspendu." }, 403);
       if (!(Date.parse(data.actif_jusqua) > Date.now())) return json({ erreur: "Ce site est en pause." }, 403);
-      return json({ html: data.publie_html, titre: data.publie_titre });
+      return json({ html: data.publie_html, titre: data.publie_titre, vie: await vieDe(db, data.id) });
+    }
+
+    // Le site déjà ouvert vérifie de temps en temps s'il y a une annonce ou une rupture
+    if (b.action === "vie") {
+      const { data } = await db.from("projects").select("id").eq("slug", String(b.slug || "")).not("publie_html", "is", null).maybeSingle();
+      return json(data ? await vieDe(db, data.id) : { annonces: [], ruptures: [] });
     }
 
     // Quel site afficher pour ce nom de domaine ?
@@ -138,6 +145,10 @@ Deno.serve(async (req) => {
         if (cle && val) champs[cle] = val;
       }
       if (!Object.keys(champs).length) return json({ erreur: "Le message est vide." }, 400);
+      if (b.type === "commande" || b.type === "reservation") {
+        const nom = epuise(champs, (await vieDe(db, p.id)).ruptures);
+        if (nom) return json({ erreur: `« ${nom} » n'est plus disponible pour le moment. Choisissez autre chose.`, epuise: nom }, 409);
+      }
       const h = await ipHash(req), depuis = new Date(Date.now() - 86400000).toISOString();
       const { count: moi } = await db.from("messages").select("id", { count: "exact", head: true }).eq("ip_hash", h).gte("created_at", depuis);
       const { count: tot } = await db.from("messages").select("id", { count: "exact", head: true }).eq("project_id", p.id).gte("created_at", depuis);
