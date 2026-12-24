@@ -2,7 +2,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import { createRemoteJWKSet, jwtVerify } from "npm:jose@5";
 
 // MelodyStudioAI : banque de photos Pixabay et images créées par l'IA (Cloudflare, gratuit).
-// Réservé pour l'instant au compte administrateur d'Imagine.
+// Ouvert aux comptes clients : chaque action payante coûte des crédits Mélodie.
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info, x-atelier", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, "Content-Type": "application/json" } });
@@ -13,6 +13,100 @@ const pub = (chemin: string) => db.storage.from("photos").getPublicUrl(chemin).d
 async function permis(cible: string, max: number) {
   const { count } = await db.from("envois").select("id", { count: "exact", head: true }).eq("cible", cible).gte("created_at", new Date(Date.now() - 86400000).toISOString());
   return (count ?? 0) < max;
+}
+
+declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void };
+
+/* ================= COMPTES CLIENTS ET CRÉDITS MÉLODIE =================
+   Chaque action payante coûte des crédits Mélodie (environ 3 fois son coût réel).
+   Le crédit est retiré AVANT l'action, et rendu automatiquement si elle échoue. */
+const PRIX = { rw_image: 15, rw_video: 50, musique_min: 50, paroles_min: 20, voix_100: 6, chant_5s: 10, essai: 60 };
+const FORMULES: Record<string, { nom: string; prix: number; credits: number; unique?: boolean }> = {
+  starter: { nom: "Starter", prix: 999, credits: 800 },
+  createur: { nom: "Créateur", prix: 1999, credits: 2000 },
+  pro: { nom: "Pro", prix: 3999, credits: 4500 },
+  studio: { nom: "Studio", prix: 7999, credits: 10000 },
+  recharge: { nom: "Recharge 500 crédits", prix: 699, credits: 500, unique: true },
+};
+// Actions gratuites : nombre par personne et par jour
+const GRATUIT: Record<string, number> = { dessin: 40, paroles: 15, banque: 60, style: 40, retouche: 15, commander: 6 };
+type Ctx = { uid: string | null; admin: boolean; atelier: boolean; email?: string };
+
+async function compte(uid: string) {
+  const { data } = await db.from("melodie_comptes").select("*").eq("user_id", uid).maybeSingle();
+  if (data) return data;
+  await db.from("melodie_comptes").insert({ user_id: uid }).select().maybeSingle();
+  await db.rpc("melodie_crediter", { p_user: uid, p_credits: PRIX.essai, p_raison: "Crédits offerts à l'inscription", p_ref: "essai:" + uid });
+  return (await db.from("melodie_comptes").select("*").eq("user_id", uid).single()).data;
+}
+async function payer(ctx: Ctx, credits: number, raison: string) {
+  if (ctx.admin || ctx.atelier || credits <= 0) return null;
+  await compte(ctx.uid!);
+  const ref = "achat:" + crypto.randomUUID();
+  const { data } = await db.rpc("melodie_debiter", { p_user: ctx.uid, p_credits: credits, p_raison: raison, p_ref: ref });
+  if (data === null || data < 0) {
+    const c = await compte(ctx.uid!);
+    throw new Error(`CREDITS:Il te faut ${credits} crédits Mélodie (tu en as ${c?.credits ?? 0}). Choisis une formule dans ⚙️ Mon compte.`);
+  }
+  return ref;
+}
+async function rendre(uid: string | null, credits: number, ref: string | null, raison = "Remboursement : la création a échoué") {
+  if (!uid || !ref || credits <= 0) return;
+  await db.rpc("melodie_crediter", { p_user: uid, p_credits: credits, p_raison: raison, p_ref: "remb:" + ref });
+}
+async function quotaOk(ctx: Ctx, action: string) {
+  if (ctx.admin || ctx.atelier || !GRATUIT[action]) return true;
+  const { count } = await db.from("envois").select("id", { count: "exact", head: true }).eq("ip_hash", ctx.uid).eq("cible", "mq:" + action).gte("created_at", new Date(Date.now() - 86400000).toISOString());
+  if ((count ?? 0) >= GRATUIT[action]) return false;
+  await db.from("envois").insert({ ip_hash: ctx.uid, cible: "mq:" + action });
+  return true;
+}
+const secWav = (b64: string) => Math.max(1, (b64.replace(/^data:[^,]+,/, "").length * 0.75 - 44) / 32000);
+function coutAction(b: Record<string, any>) {
+  switch (b.action) {
+    case "rw_image": return PRIX.rw_image;
+    case "rw_video": return PRIX.rw_video;
+    case "el_musique": return Math.ceil(Math.max(10, Math.min(300, Number(b.secondes) || 30)) / 60 * PRIX.musique_min);
+    case "el_paroles": return Math.ceil(secWav(String(b.audio ?? "")) / 60 * PRIX.paroles_min);
+    case "el_voix": return Math.ceil(String(b.texte ?? "").trim().length / 100 * PRIX.voix_100);
+    case "chant": return Math.ceil(secWav(String(b.audio ?? "")) / 5 * PRIX.chant_5s);
+    default: return 0;
+  }
+}
+
+// Paiement par Stripe : prêt, mais actif seulement quand la clé STRIPE_MELODIE_KEY est rangée dans les secrets
+const STRIPE = () => (Deno.env.get("STRIPE_MELODIE_KEY") ?? "").trim();
+const APPLI = "https://k4hc454dr8-arch.github.io/Cr-etonclip/";
+async function stripe(chemin: string, corps?: Record<string, string>) {
+  const r = await fetch("https://api.stripe.com/v1" + chemin, { method: corps ? "POST" : "GET", signal: AbortSignal.timeout(20000), headers: { Authorization: "Bearer " + STRIPE(), ...(corps ? { "content-type": "application/x-www-form-urlencoded" } : {}) }, body: corps ? new URLSearchParams(corps) : undefined });
+  const d = await r.json();
+  if (!r.ok) throw new Error("Stripe " + r.status + " " + JSON.stringify(d.error ?? d).slice(0, 200));
+  return d;
+}
+// Abonnement : les crédits du mois remplacent ceux du mois d'avant (ils ne s'accumulent pas)
+async function renouveler(c: Record<string, any>) {
+  if (!STRIPE() || !c.stripe_abonnement || !c.renouvellement || Date.parse(c.renouvellement) > Date.now()) return c;
+  try {
+    const a = await stripe("/subscriptions/" + c.stripe_abonnement);
+    const fin = (a.current_period_end ?? a.items?.data?.[0]?.current_period_end ?? 0) * 1000;
+    if (a.status === "active" && fin > Date.parse(c.renouvellement)) {
+      const ref = "renouv:" + c.stripe_abonnement + ":" + fin;
+      const { error } = await db.from("melodie_mouvements").insert({ user_id: c.user_id, delta: c.credits_mensuels - c.credits, raison: "Renouvellement de la formule", ref });
+      if (!error) await db.from("melodie_comptes").update({ credits: c.credits_mensuels, renouvellement: new Date(fin).toISOString(), updated_at: new Date().toISOString() }).eq("user_id", c.user_id);
+    } else if (a.status !== "active") {
+      await db.from("melodie_comptes").update({ formule: "essai", credits_mensuels: 0, stripe_abonnement: null, renouvellement: null }).eq("user_id", c.user_id);
+    }
+  } catch (e) { console.error("renouveler", e); }
+  return (await db.from("melodie_comptes").select("*").eq("user_id", c.user_id).single()).data;
+}
+
+// E-mail de connexion propre à Mélodie (code à 6 chiffres)
+async function envoyerCode(email: string, code: string) {
+  const cle = (Deno.env.get("RESEND_KEY") ?? "").trim();
+  if (!cle) throw new Error("Envoi d'e-mail pas branché");
+  const html = `<div style="font-family:Arial,sans-serif;max-width:460px;margin:auto;padding:24px;background:#140c24;color:#fff;border-radius:18px"><h2 style="margin:0 0 8px">🎵 Mélodie Studio</h2><p>Voici ton code de connexion :</p><p style="margin:16px 0;padding:16px;font-size:34px;font-weight:bold;letter-spacing:6px;text-align:center;background:#2a1748;border-radius:14px">${code}</p><p style="color:#bbb;font-size:13px">Utilisable une seule fois. Ne le donne à personne.</p></div>`;
+  const r = await fetch("https://api.resend.com/emails", { method: "POST", signal: AbortSignal.timeout(15000), headers: { Authorization: "Bearer " + cle, "Content-Type": "application/json" }, body: JSON.stringify({ from: `"Mélodie Studio" <melodie@confia-service.fr>`, to: [email], subject: `${code} : ton code Mélodie Studio`, html, text: `Ton code de connexion Mélodie Studio : ${code}\n\nUtilisable une seule fois. Ne le donne à personne.` }) });
+  if (!r.ok) throw new Error("Resend " + r.status + " " + (await r.text()).slice(0, 200));
 }
 
 // Pixabay interdit d'afficher ses images depuis son site : on les copie dans notre stockage.
@@ -163,6 +257,7 @@ async function ranger(dossier: string, data: ArrayBuffer, type: string, ext: str
 // Runway : une seule clé pour les IA payantes (images de ChatGPT, vidéos à partir d'une photo). Payé avec le crédit Runway.
 const RW = () => (Deno.env.get("RUNWAY_API_KEY") ?? "").trim();
 const COUT = { image: 5, video: 16 };
+let RATIO_VIDEO = "auto_480p";
 async function rw(chemin: string, corps?: unknown) {
   const r = await fetch("https://api.dev.runwayml.com" + chemin, { method: corps ? "POST" : "GET", signal: AbortSignal.timeout(30000), headers: { Authorization: "Bearer " + RW(), "X-Runway-Version": "2024-11-06", ...(corps ? { "content-type": "application/json" } : {}) }, body: corps ? JSON.stringify(corps) : undefined });
   const d = await r.json().catch(() => ({}));
@@ -170,12 +265,13 @@ async function rw(chemin: string, corps?: unknown) {
   return d;
 }
 async function solde() { return Number((await rw("/v1/organization")).creditBalance ?? 0); }
+const TACHE_CTX: { uid: string | null; credits: number } = { uid: null, credits: 0 };
 async function lancer(type: "image" | "video", chemin: string, corps: unknown) {
   if (!RW()) throw new Error("PAS_DE_CLE");
   const s = await solde();
   if (s < COUT[type]) return { erreur: `Crédit Runway insuffisant : il reste ${s} crédits, il en faut ${COUT[type]}. Recharge sur dev.runwayml.com.`, solde: s };
   const t = await rw(chemin, corps);
-  await db.from("melodie_taches").insert({ id: t.id, type, cout: COUT[type] });
+  await db.from("melodie_taches").insert({ id: t.id, type, cout: COUT[type], user_id: TACHE_CTX.uid, credits: TACHE_CTX.credits });
   return { tache: t.id, cout: COUT[type], solde: s };
 }
 const RATIO_IMG: Record<string, string> = { portrait: "1088:1920", paysage: "1920:1088", carre: "1920:1920" };
@@ -242,25 +338,145 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
     let b: Record<string, any>, u: any = null;
+    const ctx: Ctx = { uid: null, admin: false, atelier: false };
+    // Sans connexion : seulement demander un code de connexion
+    if (!req.headers.get("x-atelier") && !(req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "").includes(".")) {
+      const b0 = await req.json().catch(() => ({}));
+      if (b0.action === "code_envoi") {
+        const email = String(b0.email ?? "").trim().toLowerCase();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 200) return json({ erreur: "Écris une adresse e-mail valide." }, 400);
+        const heure = new Date(Date.now() - 3600000).toISOString();
+        const { data: l } = await db.from("envois").select("created_at").eq("cible", "melodie-code:" + email).gte("created_at", heure).order("id", { ascending: false });
+        if (l?.[0] && Date.parse(l[0].created_at) > Date.now() - 45000) return json({ erreur: "Un e-mail vient déjà de partir. Attends une minute." }, 429);
+        if ((l?.length ?? 0) >= 6) return json({ erreur: "Trop de demandes. Réessaie dans une heure." }, 429);
+        await db.from("envois").insert({ ip_hash: "melodie", cible: "melodie-code:" + email });
+        const { data, error } = await db.auth.admin.generateLink({ type: "magiclink", email, options: { redirectTo: APPLI } });
+        if (error) throw error;
+        await envoyerCode(email, data.properties.email_otp);
+        return json({ ok: true });
+      }
+      return json({ erreur: "Connecte-toi d'abord dans ⚙️ Mon compte.", connexion: true }, 401);
+    }
     if (req.headers.get("x-atelier")) {
       // L'atelier (serveur de fabrication) : ses propres actions, plus les IA dont il a besoin pour préparer un clip tout seul
       if (!(await atelierOk(req))) return json({ erreur: "Atelier non reconnu." }, 401);
       b = await req.json();
       if (String(b.action).startsWith("atelier_")) return await atelier(b);
-      if (!["style", "dessin", "banque", "paroles", "el_musique"].includes(b.action)) return json({ erreur: "Action refusée à l'atelier." }, 403);
+      if (!["style", "dessin", "banque", "paroles", "el_musique", "rw_suivi"].includes(b.action)) return json({ erreur: "Action refusée à l'atelier." }, 403);
+      ctx.atelier = true;
     } else {
       const jeton = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
       ({ data: u } = await db.auth.getUser(jeton));
       if (!u?.user) return json({ erreur: "Ta connexion a expiré : reconnecte-toi dans ⚙️ Mon compte.", connexion: true }, 401);
       const { data: d } = await db.rpc("droits", { p_user: u.user.id, p_project: null });
-      if (!d?.admin) return json({ erreur: "Les rendus IA sont réservés à l'administrateur pour le moment." }, 403);
+      ctx.uid = u.user.id; ctx.admin = !!d?.admin; ctx.email = u.user.email;
       b = await req.json();
     }
+    // Actions gratuites : limite par personne et par jour
+    if (!(await quotaOk(ctx, String(b.action)))) return json({ erreur: "Tu as atteint la limite gratuite d'aujourd'hui pour cette action. Réessaie demain." }, 429);
+    // Actions payantes : crédits retirés avant, rendus si ça échoue
+    const cout = coutAction(b);
+    const ref = await payer(ctx, cout, "Création : " + b.action);
+    let rep: Response;
+    try { rep = await actions(b, u, ctx, cout, ref); }
+    catch (e) { await rendre(ctx.uid, cout, ref); throw e; }
+    if (rep.status >= 400) await rendre(ctx.uid, cout, ref);
+    return rep;
+  } catch (e) {
+    if (String((e as Error).message).startsWith("CREDITS:")) return json({ erreur: (e as Error).message.slice(8), credits: true }, 402);
+    return erreurJson(e);
+  }
+});
+
+async function actions(b: Record<string, any>, u: any, ctx: Ctx, cout: number, ref: string | null): Promise<Response> {
+  try {
 
     // L'atelier est-il branché ? (sinon les clips se fabriquent sur le téléphone)
     if (b.action === "atelier_branche") return json({ branche: !!(Deno.env.get("GITHUB_ATELIER_TOKEN") ?? "").trim() });
 
     if (b.action === "moi") return json({ ok: true, email: u.user.email });
+
+    // Mon compte : solde, formule, prix des actions
+    if (b.action === "compte") {
+      let c = await compte(ctx.uid!); c = await renouveler(c);
+      const { data: m } = await db.from("melodie_mouvements").select("delta,raison,created_at").eq("user_id", ctx.uid).order("created_at", { ascending: false }).limit(15);
+      return json({ email: ctx.email, admin: ctx.admin, credits: c.credits, formule: c.formule, renouvellement: c.renouvellement, prix: PRIX, gratuit: GRATUIT, formules: Object.entries(FORMULES).map(([id, f]) => ({ id, ...f })), paiement: !!STRIPE(), mouvements: m ?? [], avatar: !!c.avatar_id });
+    }
+
+    // Choisir une formule : page de paiement Stripe
+    if (b.action === "abonner") {
+      const f = FORMULES[String(b.formule)];
+      if (!f) return json({ erreur: "Formule inconnue." }, 400);
+      if (!STRIPE()) return json({ erreur: "Le paiement n'est pas encore branché. Reviens bientôt !" }, 503);
+      const c = await compte(ctx.uid!);
+      const p: Record<string, string> = {
+        mode: f.unique ? "payment" : "subscription", client_reference_id: ctx.uid!, "metadata[formule]": String(b.formule),
+        success_url: APPLI + "?paiement={CHECKOUT_SESSION_ID}", cancel_url: APPLI + "?paiement=annule", locale: "fr",
+        "line_items[0][quantity]": "1", "line_items[0][price_data][currency]": "eur", "line_items[0][price_data][unit_amount]": String(f.prix),
+        "line_items[0][price_data][product_data][name]": `Mélodie Studio : ${f.nom} (${f.credits} crédits${f.unique ? "" : " par mois"})`,
+      };
+      if (!f.unique) p["line_items[0][price_data][recurring][interval]"] = "month";
+      if (c.stripe_client) p.customer = c.stripe_client; else p.customer_email = ctx.email ?? "";
+      const sess = await stripe("/checkout/sessions", p);
+      return json({ url: sess.url });
+    }
+
+    // Retour de la page de paiement : on vérifie directement chez Stripe, puis on ajoute les crédits (une seule fois)
+    if (b.action === "paiement_verifier") {
+      if (!STRIPE()) return json({ erreur: "Paiement pas branché." }, 503);
+      const sess = await stripe("/checkout/sessions/" + encodeURIComponent(String(b.session ?? "")));
+      if (sess.client_reference_id !== ctx.uid) return json({ erreur: "Paiement introuvable." }, 404);
+      if (sess.payment_status !== "paid" && sess.status !== "complete") return json({ erreur: "Le paiement n'est pas terminé." }, 402);
+      const id = String(sess.metadata?.formule ?? ""), f = FORMULES[id];
+      if (!f) return json({ erreur: "Formule inconnue." }, 400);
+      await compte(ctx.uid!);
+      if (f.unique) {
+        await db.rpc("melodie_crediter", { p_user: ctx.uid, p_credits: f.credits, p_raison: f.nom, p_ref: "stripe:" + sess.id });
+      } else {
+        const { error } = await db.from("melodie_mouvements").insert({ user_id: ctx.uid, delta: f.credits, raison: "Formule " + f.nom, ref: "stripe:" + sess.id });
+        if (!error) await db.from("melodie_comptes").update({ credits: f.credits, formule: id, credits_mensuels: f.credits, renouvellement: new Date(Date.now() + 30 * 86400000).toISOString(), stripe_client: sess.customer, stripe_abonnement: sess.subscription, updated_at: new Date().toISOString() }).eq("user_id", ctx.uid);
+      }
+      const c = await compte(ctx.uid!);
+      return json({ ok: true, credits: c.credits, formule: c.formule });
+    }
+
+    // L'artiste qui chante : 1) son portrait devient un « avatar » Runway
+    if (b.action === "chant_avatar") {
+      const image = String(b.image ?? "");
+      if (!/^data:image\/(jpeg|png|webp);base64,/.test(image) || image.length > 4000000) return json({ erreur: "Photo illisible ou trop lourde." }, 400);
+      if (!RW()) throw new Error("PAS_DE_CLE");
+      const a = await rw("/v1/avatars", { name: "Artiste Melodie", referenceImage: image, personality: "A music artist performing a song in a music video.", voice: { type: "runway-live-preset", presetId: "max" } });
+      await compte(ctx.uid!);
+      await db.from("melodie_comptes").update({ avatar_id: a.id, avatar_photo: String(Date.now()) }).eq("user_id", ctx.uid);
+      return json({ avatar: a.id, statut: a.status });
+    }
+    if (b.action === "chant_avatar_etat") {
+      const c = await compte(ctx.uid!);
+      if (!c.avatar_id) return json({ statut: "AUCUN" });
+      const a = await rw("/v1/avatars/" + c.avatar_id);
+      return json({ statut: a.status, raison: a.failureReason ?? null });
+    }
+    // 2) un morceau de la chanson : la voix est isolée (ElevenLabs), puis l'avatar chante en bougeant les lèvres
+    if (b.action === "chant") {
+      const c = await compte(ctx.uid!);
+      if (!c.avatar_id) return json({ erreur: "Ajoute d'abord la photo de l'artiste." }, 400);
+      const audio = String(b.audio ?? "").replace(/^data:audio\/\w+;base64,/, "");
+      if (audio.length < 2000 || audio.length > 4000000) return json({ erreur: "Morceau de musique trop long (60 secondes maximum)." }, 400);
+      if (!RW()) throw new Error("PAS_DE_CLE");
+      const wav = Uint8Array.from(atob(audio), (x) => x.charCodeAt(0));
+      let voixUrl = await ranger("chant", wav.buffer, "audio/wav", "wav");
+      if (EL()) {
+        try {
+          const f = new FormData(); f.append("audio", new Blob([wav], { type: "audio/wav" }), "chant.wav");
+          const r = await fetch("https://api.elevenlabs.io/v1/audio-isolation", { method: "POST", headers: elH(), body: f, signal: AbortSignal.timeout(90000) });
+          if (r.ok) voixUrl = await ranger("chant", await r.arrayBuffer(), "audio/mpeg", "mp3");
+          else console.error("isolation", r.status, (await r.text()).slice(0, 200));
+        } catch (e) { console.error("isolation", e); }
+      }
+      const t = await rw("/v1/avatar_videos", { model: "gwm1_avatars", avatar: { type: "custom", avatarId: c.avatar_id }, speech: { type: "audio", audio: voixUrl } });
+      await db.from("melodie_taches").insert({ id: t.id, type: "video", cout: 0, user_id: ctx.uid, credits: cout });
+      return json({ tache: t.id });
+    }
 
     if (b.action === "depots") {
       // Adresses pour envoyer directement la musique et les photos dans le stockage
@@ -279,7 +495,8 @@ Deno.serve(async (req) => {
     if (b.action === "commander") {
       const r = b.recette ?? {}, pb = recetteOk(r);
       if (pb) return json({ erreur: pb }, 400);
-      if (!(await permis("melodie:clip", 40))) return json({ erreur: "Limite de clips atteinte pour aujourd'hui." }, 429);
+      if (!(await permis("melodie:clip", 200))) return json({ erreur: "Limite de clips atteinte pour aujourd'hui." }, 429);
+      if (r.musique_ia && !(r.musique && r.musique.url)) await payer(ctx, Math.ceil(Math.max(10, Math.min(300, Number(r.musique_ia.secondes) || 30)) / 60 * PRIX.musique_min), "Musique IA (clip commandé)");
       const { data: c, error } = await db.from("melodie_commandes").insert({ demandeur: u.user.id, recette: r }).select("id").single();
       if (error) throw error;
       await db.from("envois").insert({ ip_hash: "melodie", cible: "melodie:clip" });
@@ -289,8 +506,9 @@ Deno.serve(async (req) => {
     }
 
     if (b.action === "commande") {
-      const { data: c } = await db.from("melodie_commandes").select("id, statut, progres, video_url, erreur, created_at, updated_at").eq("id", String(b.id ?? "")).maybeSingle();
+      const { data: c } = await db.from("melodie_commandes").select("id, demandeur, statut, progres, video_url, erreur, created_at, updated_at").eq("id", String(b.id ?? "")).maybeSingle();
       if (!c) return json({ erreur: "Commande inconnue." }, 404);
+      if (!ctx.admin && c.demandeur !== ctx.uid) return json({ erreur: "Commande inconnue." }, 404);
       // Si l'atelier ne donne plus signe de vie, on le dit
       const muet = Date.now() - new Date(c.updated_at).getTime();
       if (c.statut === "attente" && muet > 6 * 60000) return json({ ...c, statut: "erreur", erreur: "L'atelier n'a pas démarré. Réessaie." });
@@ -405,18 +623,32 @@ Deno.serve(async (req) => {
     }
 
     if (b.action === "el_musique") {
-      // Crée une musique à partir d'une description (10 s à 2 min)
+      // Crée une musique à partir d'une description (10 s à 5 min). Ça peut être long : on répond tout de suite
+      // avec un numéro de tâche, et la musique se fabrique en arrière-plan (suivi avec rw_suivi).
       const texte = String(b.texte ?? "").trim().slice(0, 1500);
       if (texte.length < 3) return json({ erreur: "Décris la musique en quelques mots." }, 400);
-      const sec = Math.max(10, Math.min(120, Math.round(Number(b.secondes) || 30))), cout = Math.ceil(sec / 60 * EL_COUT.musique_min);
-      const manque = await elAssez(cout); if (manque) return json({ erreur: manque }, 402);
-      const r = await fetch("https://api.elevenlabs.io/v1/music?output_format=mp3_44100_128", { method: "POST", headers: { ...elH(), "content-type": "application/json" }, signal: AbortSignal.timeout(145000), body: JSON.stringify({ prompt: texte, music_length_ms: sec * 1000, model_id: "music_v1", force_instrumental: !!b.instrumental }) });
-      if (!r.ok) {
-        const t = await r.text(); console.error("musique", r.status, t.slice(0, 300));
-        if (/bad_prompt|copyright|artist|terms/i.test(t)) return json({ erreur: "ElevenLabs refuse cette description (nom d'artiste ou de chanson connue ?). Décris plutôt le style, l'ambiance et les instruments." }, 400);
-        throw new Error("ElevenLabs " + r.status);
-      }
-      return json({ url: await ranger("musique", await r.arrayBuffer(), "audio/mpeg", "mp3"), cout });
+      const sec = Math.max(10, Math.min(300, Math.round(Number(b.secondes) || 30))), coutEl = Math.ceil(sec / 60 * EL_COUT.musique_min);
+      const manque = await elAssez(coutEl); if (manque) return json({ erreur: manque }, 402);
+      const id = crypto.randomUUID();
+      await db.from("melodie_taches").insert({ id, type: "musique", cout: coutEl, user_id: ctx.admin || ctx.atelier ? null : ctx.uid, credits: ctx.admin || ctx.atelier ? 0 : cout });
+      const travail = (async () => {
+        try {
+          const r = await fetch("https://api.elevenlabs.io/v1/music?output_format=mp3_44100_128", { method: "POST", headers: { ...elH(), "content-type": "application/json" }, signal: AbortSignal.timeout(380000), body: JSON.stringify({ prompt: texte, music_length_ms: sec * 1000, model_id: "music_v1", force_instrumental: !!b.instrumental }) });
+          if (!r.ok) {
+            const t = await r.text(); console.error("musique", r.status, t.slice(0, 300));
+            throw new Error(/bad_prompt|copyright|artist|terms/i.test(t) ? "ElevenLabs refuse cette description (nom d'artiste ou de chanson connue ?). Décris plutôt le style, l'ambiance et les instruments." : "La création de la musique a échoué. Réessaie.");
+          }
+          const url = await ranger("musique", await r.arrayBuffer(), "audio/mpeg", "mp3");
+          await db.from("melodie_taches").update({ url }).eq("id", id);
+        } catch (e) {
+          const m = (e as Error).message;
+          const { data: t } = await db.from("melodie_taches").select("user_id,credits").eq("id", id).single();
+          await db.from("melodie_taches").update({ erreur: m.startsWith("ElevenLabs refuse") || m.startsWith("La création") ? m : "La création de la musique a échoué. Réessaie." }).eq("id", id);
+          if (t) await rendre(t.user_id, t.credits, "tache:" + id);
+        }
+      })();
+      EdgeRuntime.waitUntil(travail);
+      return json({ tache: id, cout });
     }
 
     if (b.action === "el_voix") {
@@ -435,6 +667,7 @@ Deno.serve(async (req) => {
       return json({ cle: true, solde: await solde(), cout: COUT });
     }
 
+    TACHE_CTX.uid = ctx.admin ? null : ctx.uid; TACHE_CTX.credits = ctx.admin ? 0 : cout;
     if (b.action === "rw_image") {
       // Image de qualité ChatGPT : à partir d'une description, ou en modifiant une photo (référence)
       const texte = String(b.texte ?? "").trim().slice(0, 1500), sens = RATIO_IMG[b.sens] ? b.sens : "portrait";
@@ -450,7 +683,11 @@ Deno.serve(async (req) => {
       const image = String(b.image ?? "");
       if (!/^data:image\/(jpeg|png|webp);base64,/.test(image) || image.length > 4000000) return json({ erreur: "Photo illisible ou trop lourde." }, 400);
       const texte = String(b.texte ?? "").trim().slice(0, 1000) || "subtle cinematic camera movement, natural motion of the people, music video";
-      const r = await lancer("video", "/v1/image_to_video", { model: "grok_imagine_1_5_lite", promptImage: [{ uri: image, position: "first" }], promptText: texte, duration: 5, ratio: "auto_720p" });
+      // 480p suffit : le clip final sort en 540×960. Si Runway refuse ce format, on repasse en 720p.
+      const corps = (ratio: string) => ({ model: "grok_imagine_1_5_lite", promptImage: [{ uri: image, position: "first" }], promptText: texte, duration: 5, ratio });
+      let r;
+      try { r = await lancer("video", "/v1/image_to_video", corps(RATIO_VIDEO)); }
+      catch (e) { if (RATIO_VIDEO === "auto_720p" || !/Runway 400/.test(String((e as Error).message))) throw e; console.error("480p refusé", String((e as Error).message).slice(0, 200)); RATIO_VIDEO = "auto_720p"; r = await lancer("video", "/v1/image_to_video", corps(RATIO_VIDEO)); }
       return json(r, r.erreur ? 402 : 200);
     }
 
@@ -460,6 +697,15 @@ Deno.serve(async (req) => {
       if (!t) return json({ erreur: "Tâche inconnue." }, 404);
       if (t.url) return json({ fini: true, url: t.url, type: t.type });
       if (t.erreur) return json({ fini: true, erreur: t.erreur });
+      if (t.type === "musique") {
+        // Musique en cours chez ElevenLabs : au-delà de 8 minutes, on abandonne et on rembourse
+        if (Date.now() - Date.parse(t.created_at) > 8 * 60000) {
+          await db.from("melodie_taches").update({ erreur: "La musique a pris trop de temps. Tes crédits sont rendus." }).eq("id", id);
+          await rendre(t.user_id, t.credits, "tache:" + id);
+          return json({ fini: true, erreur: "La musique a pris trop de temps. Tes crédits sont rendus." });
+        }
+        return json({ fini: false, progres: Math.min(95, Math.round((Date.now() - Date.parse(t.created_at)) / 1200)) });
+      }
       const d = await rw("/v1/tasks/" + id);
       if (d.status === "SUCCEEDED" && d.output?.[0]) {
         const f = await fetch(d.output[0], { signal: AbortSignal.timeout(60000) });
@@ -476,17 +722,23 @@ Deno.serve(async (req) => {
       if (d.status === "FAILED" || d.status === "CANCELLED") {
         const e = /moderation|safety|content/i.test(String(d.failureCode ?? "") + d.failure) ? "Runway a refusé cette demande (règles de contenu). Essaie une autre photo ou une autre phrase." : "La création a échoué chez Runway. Réessaie.";
         await db.from("melodie_taches").update({ erreur: e }).eq("id", id);
-        return json({ fini: true, erreur: e });
+        await rendre(t.user_id, t.credits, "tache:" + id);
+        return json({ fini: true, erreur: e + (t.credits ? " Tes crédits sont rendus." : "") });
       }
       return json({ fini: false, progres: Math.round((d.progress ?? 0) * 100), statut: d.status });
     }
 
     return json({ erreur: "Action inconnue." }, 400);
   } catch (e) {
+    if (String((e as Error).message).startsWith("CREDITS:")) throw e;
+    return erreurJson(e);
+  }
+}
+function erreurJson(e: unknown): Response {
     console.error(e);
     if ((e as Error).message === "PAS_DE_CLE_EL") return json({ erreur: "La clé ElevenLabs n'est pas installée." }, 400);
     if (/ElevenLabs/.test((e as Error).message)) return json({ erreur: "ElevenLabs ne répond pas, réessaie dans un moment." }, 502);
     if ((e as Error).message === "PAS_DE_CLE") return json({ erreur: "La clé Runway n'est pas installée." }, 400);
     return json({ erreur: /Style IA/.test((e as Error).message) ? "La baguette magique ne répond pas, réessaie." : /Runway/.test((e as Error).message) ? "Runway ne répond pas, réessaie dans un moment." : /Retouche|Cloudflare/.test((e as Error).message) ? "La retouche IA ne répond pas, réessayez dans un moment." : "Le service d'images ne répond pas, réessayez." }, 500);
-  }
-});
+}
+
