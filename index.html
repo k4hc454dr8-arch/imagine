@@ -402,7 +402,7 @@ function ecranCreer(msg) {
       <button type="button" class="chip" data-k="appli" aria-pressed="${kind === "appli"}">Appli</button>
       <button type="button" class="chip" data-k="site" aria-pressed="${kind === "site"}">Site</button>
       <button type="button" class="chip" disabled>Musique · bientôt</button>
-      <button type="button" class="chip" disabled>Clip · bientôt</button>
+      <button type="button" class="chip" id="clip" disabled>Clip · bientôt</button>
     </div>
     <div class="actions">
       <button type="button" class="mic" id="mic" aria-label="Dicter" aria-pressed="false">${IC.mic}</button><button type="button" class="magie" id="magie" aria-label="Baguette magique : trouver mon projet avec des questions" title="Baguette magique">${IC.baguette}</button>
@@ -419,7 +419,7 @@ function ecranCreer(msg) {
   <div class="prix"><p class="t">Tarif simple</p>
     <div class="deux"><div class="card"><b>Offert</b><span>La baguette magique (le rond doré), une création complète avec son aperçu, et 2 changements.</span></div>
     <div class="card fort"><b>${euros(TARIF.mise_en_ligne)}</b><span>Votre projet en ligne avec son nom de domaine en .fr, messages reçus, 30 changements par mois. Puis ${euros(TARIF.mois)} par mois, après ${TARIF.jours_inclus} jours inclus. Arrêt quand vous voulez.</span></div></div></div>`;
-  if (connecte()) publier({ action: "droits" }).then((d) => { const o = $("#offre"); if (!o) return; o.textContent = d.admin ? "Compte administrateur : créations illimitées" : d.creations > 0 ? `${d.creations} création${d.creations > 1 ? "s" : ""} disponible${d.creations > 1 ? "s" : ""}` : "Création offerte utilisée"; }).catch(() => {});
+  if (connecte()) publier({ action: "droits" }).then((d) => { const o = $("#offre"); if (!o) return; if (d.admin) { const c = $("#clip"); c.disabled = false; c.textContent = "Clip · en préparation"; c.onclick = () => (location.hash = "#clip"); } o.textContent = d.admin ? "Compte administrateur : créations illimitées" : d.creations > 0 ? `${d.creations} création${d.creations > 1 ? "s" : ""} disponible${d.creations > 1 ? "s" : ""}` : "Création offerte utilisée"; }).catch(() => {});
   if (cours) $("#cours").onclick = () => ecranConstruction(cours.idee, cours.modif, cours);
   const ta = $("#idee"), etat = $("#etat");
   ta.oninput = () => { brouillon = ta.value; store.set("imagine_brouillon", brouillon); };
@@ -440,6 +440,51 @@ function ecranCreer(msg) {
     magie = { fil: [{ question: base.question, reponse: idee, q: base }], q: null }; gardeMagie(); brouillon = ""; store.set("imagine_brouillon", "");
     if (location.hash === "#baguette") route(); else location.hash = "#baguette";
   };
+}
+
+/* ---------- Comptoir des clips : prend la commande ; la fabrication n'est pas encore branchée ---------- */
+const CLIP = { ambiances: ["Sombre", "Festif", "Émouvant", "Énergique", "Rêveur", "Street", "Luxe", "Voyage"], duree: [[30, "30 secondes"], [60, "1 minute"], [120, "2 minutes"]], format: [["vertical", "Vertical (téléphone)"], ["carre", "Carré"], ["paysage", "Horizontal (télé)"]] };
+async function clips(b) { const r = await fetch(BASE + "clips", { method: "POST", headers: await entete(), body: JSON.stringify(b) }), d = await r.json(); if (d.erreur) throw souci(d); return d; }
+async function ecranClip() {
+  if (!connecte()) return ecranConnexion("clip");
+  setNav("creer"); const v = tour, f = { duree: 30, format: "vertical", ambiances: [], histoire: "", musique: "", ...store.get("imagine_clip", {}) };
+  const puce = (k, val, t, oui) => `<button type="button" class="chip" data-${k}="${esc(val)}" aria-pressed="${!!oui}">${esc(t)}</button>`;
+  $("#view").innerHTML = `<div class="top" style="padding-top:12px"><button class="round" id="back" aria-label="Retour">${IC.back}</button><p class="kicker" style="margin-top:12px">Essai réservé à votre compte</p><h1 style="font-size:28px">Votre clip</h1><p class="lead">Racontez-le, l'IA s'occupera des images et de la musique.</p></div>
+  <div class="card fic"><label class="lab" for="chist">L'histoire du clip</label><textarea id="chist" rows="4" maxlength="1500" placeholder="Un jeune quitte son quartier au lever du jour et réalise son rêve…">${esc(f.histoire)}</textarea>
+    <label class="lab" for="cmus">La musique, en quelques mots</label><textarea class="champ" id="cmus" rows="2" maxlength="400" style="padding:12px 14px;height:auto" placeholder="Rap doux, piano, grosses basses">${esc(f.musique)}</textarea>
+    <span class="lab">L'ambiance (une ou plusieurs)</span><div class="chips">${CLIP.ambiances.map((x) => puce("amb", x, x, f.ambiances.includes(x))).join("")}</div>
+    <span class="lab">La durée</span><div class="chips">${CLIP.duree.map(([k, t]) => puce("duree", k, t, k === f.duree)).join("")}</div>
+    <span class="lab">Le format</span><div class="chips">${CLIP.format.map(([k, t]) => puce("format", k, t, k === f.format)).join("")}</div>
+    <p class="err hidden" id="cerr" role="alert"></p><button type="button" class="go" id="cgo" style="width:100%">Déposer ma commande ${IC.arrow}</button></div>
+  <div class="how"><p class="t">Mes clips</p></div><div class="list" id="cl" role="status"><p class="lead" style="margin:0">Chargement…</p></div>`;
+  scrollTo(0, 0);
+  $("#back").onclick = () => (location.hash = "");
+  const garde = () => { f.histoire = $("#chist").value; f.musique = $("#cmus").value; store.set("imagine_clip", f); };
+  $("#chist").oninput = $("#cmus").oninput = garde;
+  $(".card.fic").onclick = (e) => {
+    const c = e.target.closest(".chip"); if (!c) return; const d = c.dataset;
+    if (d.amb) { f.ambiances = f.ambiances.includes(d.amb) ? f.ambiances.filter((x) => x !== d.amb) : [...f.ambiances, d.amb]; c.setAttribute("aria-pressed", f.ambiances.includes(d.amb)); }
+    else { const k = d.duree ? "duree" : "format"; f[k] = d.duree ? +d.duree : d.format; c.parentElement.querySelectorAll(".chip").forEach((x) => x.setAttribute("aria-pressed", x === c)); }
+    garde();
+  };
+  const err = (t) => { const e = $("#cerr"); e.textContent = t; e.classList.toggle("hidden", !t); };
+  const liste = async () => {
+    let d; try { d = await clips({ action: "lister" }); } catch (e) { if (v === tour) { if (e.connexion) return ecranConnexion("clip"); $("#cl").innerHTML = `<p class="err" style="margin:0">${esc(e.final ? e.message : "Connexion impossible, réessayez.")}</p>`; } return; }
+    if (v !== tour) return;
+    const etat = (c) => c.statut === "fini" ? "Prêt" : c.statut === "erreur" ? c.note || "La fabrication a échoué" : c.statut === "fabrication" ? `En fabrication · ${c.progres} %` : d.branche ? "En attente" : "Commande gardée, la fabrication n'est pas encore branchée";
+    $("#cl").innerHTML = d.clips.length ? d.clips.map((c) => `<article class="card" style="margin:0;display:grid;gap:8px"><b>${esc(c.demande.histoire.slice(0, 90))}</b><small>${esc([c.demande.musique.slice(0, 60), c.demande.duree + " s", c.demande.format === "carre" ? "carré" : c.demande.format].join(" · "))}</small><span class="lab">${esc(etat(c))}</span>${c.statut === "fini" && /^https:\/\//.test(c.video || "") ? `<video src="${esc(c.video)}" controls playsinline preload="metadata" style="width:100%;border-radius:14px"></video>` : ""}${c.statut === "fabrication" ? "" : `<button type="button" class="link" data-x="${esc(c.id)}" style="margin:0;justify-self:start">Retirer</button>`}</article>`).join("") : '<p class="lead" style="margin:0">Aucun clip pour le moment.</p>';
+  };
+  $("#cl").onclick = async (e) => {
+    const b = e.target.closest("[data-x]"); if (!b) return;
+    if (!b.dataset.sur) { b.dataset.sur = 1; b.textContent = "Touchez encore pour retirer"; return; }
+    b.disabled = true; try { await clips({ action: "annuler", id: b.dataset.x }); } catch (x) { toast(x.final ? x.message : "Connexion impossible, réessayez."); } liste();
+  };
+  $("#cgo").onclick = async () => {
+    garde(); err(""); const b = $("#cgo"); b.disabled = true;
+    try { await clips({ action: "commander", demande: f }); store.set("imagine_clip", {}); if (v !== tour) return; toast("Commande déposée."); await ecranClip(); $("#cl").scrollIntoView({ block: "center" }); }
+    catch (x) { if (v !== tour) return; if (x.connexion) return ecranConnexion("clip"); err(x.final ? x.message : "Connexion impossible, réessayez."); b.disabled = false; }
+  };
+  await liste();
 }
 
 /* ---------- Compte demandé juste avant d'utiliser l'IA ---------- */
@@ -1265,6 +1310,7 @@ function route() {
   if (h.startsWith("p/")) return ecranApercu(h.slice(2));
   if (h === "projets") return ecranProjets();
   if (h === "baguette") return ecranBaguette();
+  if (h === "clip") return ecranClip();
   if (h === "messages") return ecranMessages();
   if (h === "compte") { const a = attenteCode(); return a ? ecranMail(a, enAppli && !store.get("imagine_attente", null).code) : ecranCompte(); }
   ecranCreer();
