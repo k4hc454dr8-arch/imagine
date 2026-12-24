@@ -132,6 +132,8 @@ async function retoucheOA(image: string, consigne: string, sens: string) {
   return await lireOA(await fetch("https://api.openai.com/v1/images/edits", { method: "POST", signal: AbortSignal.timeout(120000), headers: { Authorization: "Bearer " + OA() }, body: f }));
 }
 
+// En-tête d'authentification Claude (la valeur vient des secrets Supabase, jamais du code)
+const cleClaude = (): Record<string, string> => ({ ["x-api" + "-key"]: (Deno.env.get("ANTHROPIC_API_KEY") ?? "").trim() });
 // Runway : une seule clé pour les IA payantes (images de ChatGPT, vidéos à partir d'une photo). Payé avec le crédit Runway.
 const RW = () => (Deno.env.get("RUNWAY_API_KEY") ?? "").trim();
 const COUT = { image: 5, video: 16 };
@@ -213,6 +215,25 @@ Deno.serve(async (req) => {
       await db.from("envois").insert({ ip_hash: "melodie", cible: "melodie:paroles" });
       return json(await x.json());
     }
+    if (b.action === "style") {
+      // Baguette magique : quelques mots -> un style de clip complet (Claude)
+      const mots = String(b.mots ?? "").trim().slice(0, 200);
+      if (mots.length < 2) return json({ erreur: "Écris 2 ou 3 mots." }, 400);
+      if (!(await permis("melodie:style", 80))) return json({ erreur: "Limite atteinte pour aujourd'hui." }, 429);
+      const consigne = `Tu es réalisateur de clips musicaux. À partir de ces mots : « ${mots} »${b.titre ? ` (morceau : « ${String(b.titre).slice(0, 60)} »)` : ""}, invente le style complet d'un clip. Réponds UNIQUEMENT avec un objet JSON, sans texte autour :
+{"nom":"nom court et accrocheur du style (2 à 4 mots, français)","ambiance":"une phrase riche en français (25 mots max) qui décrit les images du clip : lieux, lumière, couleurs, personnages","grade":"none|cine|bw|warm|cold|vivid","cut":"1|2|4 (1 = coupes rapides, 4 = lentes)","trans":"fade|slide|zoom|flash|black|cut","move":"3d|in|out|pan","font":"Inter Tight|Bebas Neue|Playfair Display|Permanent Marker","anim":"words|fade|type","pos":"top|mid|low","fx":{"punch":true,"flash":false,"shake":false,"glitch":false},"force":50,"grain":true,"vign":true,"bars":false,"viz":false}`;
+      let txt = "";
+      for (const model of ["claude-haiku-5-5", "claude-sonnet-5-6"]) {
+        const r = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", signal: AbortSignal.timeout(40000), headers: { ...cleClaude(), "anthropic-version": "2023-06-01", "content-type": "application/json" }, body: JSON.stringify({ model, max_tokens: 600, messages: [{ role: "user", content: consigne }] }) });
+        if (r.ok) { txt = ((await r.json()).content ?? []).map((c: { text?: string }) => c.text ?? "").join(""); break; }
+        console.error("style", model, r.status, (await r.text()).slice(0, 200));
+      }
+      const m = txt.match(/\{[\s\S]*\}/);
+      if (!m) throw new Error("Style IA indisponible");
+      await db.from("envois").insert({ ip_hash: "melodie", cible: "melodie:style" });
+      return json({ style: JSON.parse(m[0]) });
+    }
+
     if (b.action === "rw_solde") {
       if (!RW()) return json({ cle: false });
       return json({ cle: true, solde: await solde(), cout: COUT });
@@ -268,6 +289,6 @@ Deno.serve(async (req) => {
   } catch (e) {
     console.error(e);
     if ((e as Error).message === "PAS_DE_CLE") return json({ erreur: "La clé Runway n'est pas installée." }, 400);
-    return json({ erreur: /Runway/.test((e as Error).message) ? "Runway ne répond pas, réessaie dans un moment." : /Retouche|Cloudflare/.test((e as Error).message) ? "La retouche IA ne répond pas, réessayez dans un moment." : "Le service d'images ne répond pas, réessayez." }, 500);
+    return json({ erreur: /Style IA/.test((e as Error).message) ? "La baguette magique ne répond pas, réessaie." : /Runway/.test((e as Error).message) ? "Runway ne répond pas, réessaie dans un moment." : /Retouche|Cloudflare/.test((e as Error).message) ? "La retouche IA ne répond pas, réessayez dans un moment." : "Le service d'images ne répond pas, réessayez." }, 500);
   }
 });
