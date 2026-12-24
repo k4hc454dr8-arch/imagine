@@ -1,9 +1,10 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { createRemoteJWKSet, jwtVerify } from "npm:jose@5";
 
 // MelodyStudioAI : banque de photos Pixabay et images créées par l'IA (Cloudflare, gratuit).
 // Réservé pour l'instant au compte administrateur d'Imagine.
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
-const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info", "Access-Control-Allow-Methods": "POST, OPTIONS" };
+const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info, x-atelier", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, "Content-Type": "application/json" } });
 const PIXA = () => { const t = Deno.env.get("PIXABAY_KEY") ?? ""; return t.match(/\d+-[0-9a-f]{25}/i)?.[0] ?? t.trim(); };
 const hex = async (t: string) => [...new Uint8Array(await crypto.subtle.digest("SHA-1", new TextEncoder().encode(t)))].map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 24);
@@ -179,9 +180,65 @@ async function lancer(type: "image" | "video", chemin: string, corps: unknown) {
 }
 const RATIO_IMG: Record<string, string> = { portrait: "1088:1920", paysage: "1920:1088", carre: "1920:1920" };
 
+/* ================= ATELIER : fabrication des clips sur un serveur (GitHub), sans écran =================
+   L'atelier prouve qui il est avec un jeton signé par GitHub (aucun mot de passe partagé à garder). */
+const DEPOT = "k4hc454dr8-arch/Cr-etonclip";
+const GH_JWKS = createRemoteJWKSet(new URL("https://token.actions.githubusercontent.com/.well-known/jwks"));
+async function atelierOk(req: Request) {
+  const j = req.headers.get("x-atelier") ?? "";
+  if (!j) return false;
+  try {
+    const { payload } = await jwtVerify(j, GH_JWKS, { issuer: "https://token.actions.githubusercontent.com", audience: "melodie" });
+    return payload.repository === DEPOT;
+  } catch (e) { console.error("atelier jeton", e); return false; }
+}
+async function atelier(b: Record<string, any>) {
+  const id = String(b.id ?? "");
+  const { data: c } = await db.from("melodie_commandes").select("*").eq("id", id).maybeSingle();
+  if (!c) return json({ erreur: "Commande inconnue." }, 404);
+  const maj = (v: Record<string, unknown>) => db.from("melodie_commandes").update({ ...v, updated_at: new Date().toISOString() }).eq("id", id);
+  if (b.action === "atelier_lire") { await maj({ statut: "fabrication", progres: 1 }); return json({ recette: c.recette }); }
+  if (b.action === "atelier_etat") { await maj({ progres: Math.max(1, Math.min(99, Math.round(Number(b.progres) || 0))) }); return json({ ok: true }); }
+  if (b.action === "atelier_depot") {
+    const { data, error } = await db.storage.from("melodie").createSignedUploadUrl(`clips/${id}.mp4`, { upsert: true });
+    if (error) throw error;
+    return json({ url: data.signedUrl });
+  }
+  if (b.action === "atelier_fini") {
+    if (b.erreur) { await maj({ statut: "erreur", erreur: String(b.erreur).slice(0, 300) }); return json({ ok: true }); }
+    const url = db.storage.from("melodie").getPublicUrl(`clips/${id}.mp4`).data.publicUrl;
+    await maj({ statut: "fini", progres: 100, video_url: url });
+    return json({ ok: true, url });
+  }
+  return json({ erreur: "Action inconnue." }, 400);
+}
+// Réveille l'atelier GitHub pour une commande
+async function lancerAtelier(id: string) {
+  const t = (Deno.env.get("GITHUB_ATELIER_TOKEN") ?? "").trim();
+  if (!t) return "Atelier pas encore branché (clé GitHub manquante).";
+  const r = await fetch(`https://api.github.com/repos/${DEPOT}/dispatches`, { method: "POST", headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json", "User-Agent": "melodie", "X-GitHub-Api-Version": "2022-11-28" }, body: JSON.stringify({ event_type: "clip", client_payload: { id } }) });
+  if (r.status === 204) return null;
+  const e = await r.text(); console.error("github", r.status, e.slice(0, 200));
+  return r.status === 401 || r.status === 403 || r.status === 404 ? "La clé GitHub de l'atelier est refusée (vérifie ses droits)." : "GitHub ne répond pas, réessaie.";
+}
+// Une recette de clip : tout ce qu'il faut pour fabriquer la vidéo, sans écran
+function recetteOk(r: Record<string, any>) {
+  const url = (u: unknown) => typeof u === "string" && /^https:\/\/[\w.-]+\.supabase\.co\/storage\/v1\/object\/public\//.test(u);
+  if (!r || !r.musique || !url(r.musique.url)) return "Musique manquante.";
+  if (!Array.isArray(r.medias) || !r.medias.length || r.medias.length > 60) return "Il faut entre 1 et 60 photos ou vidéos.";
+  if (r.medias.some((m: any) => !url(m.url) || (m.depth && !url(m.depth)))) return "Une image n'est pas dans le stockage.";
+  if (r.voix && !url(r.voix.url)) return "Voix off illisible.";
+  if (JSON.stringify(r).length > 200000) return "Recette trop lourde.";
+  return null;
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
+    if (req.headers.get("x-atelier")) {
+      if (!(await atelierOk(req))) return json({ erreur: "Atelier non reconnu." }, 401);
+      return await atelier(await req.json());
+    }
     const jeton = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
     const { data: u } = await db.auth.getUser(jeton);
     if (!u?.user) return json({ erreur: "Connectez-vous avec votre compte Imagine.", connexion: true }, 401);
@@ -190,6 +247,42 @@ Deno.serve(async (req) => {
     const b = await req.json();
 
     if (b.action === "moi") return json({ ok: true, email: u.user.email });
+
+    if (b.action === "depots") {
+      // Adresses pour envoyer directement la musique et les photos dans le stockage
+      const l = Array.isArray(b.fichiers) ? b.fichiers.slice(0, 70) : [];
+      const out = [];
+      for (const f of l) {
+        const ext = String(f.ext ?? "bin").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 5) || "bin";
+        const chemin = `sources/${u.user.id}/${crypto.randomUUID()}.${ext}`;
+        const { data, error } = await db.storage.from("melodie").createSignedUploadUrl(chemin);
+        if (error) throw error;
+        out.push({ envoi: data.signedUrl, url: db.storage.from("melodie").getPublicUrl(chemin).data.publicUrl });
+      }
+      return json({ depots: out });
+    }
+
+    if (b.action === "commander") {
+      const r = b.recette ?? {}, pb = recetteOk(r);
+      if (pb) return json({ erreur: pb }, 400);
+      if (!(await permis("melodie:clip", 40))) return json({ erreur: "Limite de clips atteinte pour aujourd'hui." }, 429);
+      const { data: c, error } = await db.from("melodie_commandes").insert({ demandeur: u.user.id, recette: r }).select("id").single();
+      if (error) throw error;
+      await db.from("envois").insert({ ip_hash: "melodie", cible: "melodie:clip" });
+      const pb2 = await lancerAtelier(c.id);
+      if (pb2) { await db.from("melodie_commandes").update({ statut: "erreur", erreur: pb2 }).eq("id", c.id); return json({ erreur: pb2, id: c.id }, 503); }
+      return json({ id: c.id });
+    }
+
+    if (b.action === "commande") {
+      const { data: c } = await db.from("melodie_commandes").select("id, statut, progres, video_url, erreur, created_at, updated_at").eq("id", String(b.id ?? "")).maybeSingle();
+      if (!c) return json({ erreur: "Commande inconnue." }, 404);
+      // Si l'atelier ne donne plus signe de vie, on le dit
+      const muet = Date.now() - new Date(c.updated_at).getTime();
+      if (c.statut === "attente" && muet > 6 * 60000) return json({ ...c, statut: "erreur", erreur: "L'atelier n'a pas démarré. Réessaie." });
+      if (c.statut === "fabrication" && muet > 8 * 60000) return json({ ...c, statut: "erreur", erreur: "L'atelier s'est arrêté en route. Réessaie." });
+      return json(c);
+    }
 
     if (b.action === "banque") {
       const q = String(b.q ?? "").trim().slice(0, 100), sens = b.sens === "paysage" || b.sens === "portrait" ? b.sens : "";
