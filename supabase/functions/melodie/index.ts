@@ -251,7 +251,7 @@ Deno.serve(async (req) => {
     } else {
       const jeton = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
       ({ data: u } = await db.auth.getUser(jeton));
-      if (!u?.user) return json({ erreur: "Connectez-vous avec votre compte Imagine.", connexion: true }, 401);
+      if (!u?.user) return json({ erreur: "Ta connexion a expiré : reconnecte-toi dans ⚙️ Mon compte.", connexion: true }, 401);
       const { data: d } = await db.rpc("droits", { p_user: u.user.id, p_project: null });
       if (!d?.admin) return json({ erreur: "Les rendus IA sont réservés à l'administrateur pour le moment." }, 403);
       b = await req.json();
