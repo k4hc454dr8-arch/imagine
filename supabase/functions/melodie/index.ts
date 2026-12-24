@@ -224,9 +224,15 @@ async function lancerAtelier(id: string) {
 // Une recette de clip : tout ce qu'il faut pour fabriquer la vidéo, sans écran
 function recetteOk(r: Record<string, any>) {
   const url = (u: unknown) => typeof u === "string" && /^https:\/\/[\w.-]+\.supabase\.co\/storage\/v1\/object\/public\//.test(u);
-  if (!r || !r.musique || !url(r.musique.url)) return "Musique manquante.";
-  if (!Array.isArray(r.medias) || !r.medias.length || r.medias.length > 60) return "Il faut entre 1 et 60 photos ou vidéos.";
-  if (r.medias.some((m: any) => !url(m.url) || (m.depth && !url(m.depth)))) return "Une image n'est pas dans le stockage.";
+  if (!r) return "Recette vide.";
+  // Commande simple possible : une musique (ou sa description pour la créer) et 2-3 mots ; l'atelier fait le reste
+  const mots = typeof r.mots === "string" && r.mots.trim().length >= 2;
+  const musIA = r.musique_ia && typeof r.musique_ia.texte === "string" && r.musique_ia.texte.trim().length >= 3;
+  if (!(r.musique && url(r.musique.url)) && !musIA) return "Musique manquante.";
+  if (r.medias != null && !Array.isArray(r.medias)) return "Photos illisibles.";
+  const medias = r.medias ?? [];
+  if ((!medias.length && !mots) || medias.length > 60) return "Il faut entre 1 et 60 photos ou vidéos (ou quelques mots pour que l'IA crée les images).";
+  if (medias.some((m: any) => !url(m.url) || (m.depth && !url(m.depth)))) return "Une image n'est pas dans le stockage.";
   if (r.voix && !url(r.voix.url)) return "Voix off illisible.";
   if (JSON.stringify(r).length > 200000) return "Recette trop lourde.";
   return null;
@@ -235,16 +241,24 @@ function recetteOk(r: Record<string, any>) {
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
+    let b: Record<string, any>, u: any = null;
     if (req.headers.get("x-atelier")) {
+      // L'atelier (serveur de fabrication) : ses propres actions, plus les IA dont il a besoin pour préparer un clip tout seul
       if (!(await atelierOk(req))) return json({ erreur: "Atelier non reconnu." }, 401);
-      return await atelier(await req.json());
+      b = await req.json();
+      if (String(b.action).startsWith("atelier_")) return await atelier(b);
+      if (!["style", "dessin", "banque", "paroles", "el_musique"].includes(b.action)) return json({ erreur: "Action refusée à l'atelier." }, 403);
+    } else {
+      const jeton = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
+      ({ data: u } = await db.auth.getUser(jeton));
+      if (!u?.user) return json({ erreur: "Connectez-vous avec votre compte Imagine.", connexion: true }, 401);
+      const { data: d } = await db.rpc("droits", { p_user: u.user.id, p_project: null });
+      if (!d?.admin) return json({ erreur: "Les rendus IA sont réservés à l'administrateur pour le moment." }, 403);
+      b = await req.json();
     }
-    const jeton = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
-    const { data: u } = await db.auth.getUser(jeton);
-    if (!u?.user) return json({ erreur: "Connectez-vous avec votre compte Imagine.", connexion: true }, 401);
-    const { data: d } = await db.rpc("droits", { p_user: u.user.id, p_project: null });
-    if (!d?.admin) return json({ erreur: "Les rendus IA sont réservés à l'administrateur pour le moment." }, 403);
-    const b = await req.json();
+
+    // L'atelier est-il branché ? (sinon les clips se fabriquent sur le téléphone)
+    if (b.action === "atelier_branche") return json({ branche: !!(Deno.env.get("GITHUB_ATELIER_TOKEN") ?? "").trim() });
 
     if (b.action === "moi") return json({ ok: true, email: u.user.email });
 
