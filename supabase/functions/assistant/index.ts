@@ -2,7 +2,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import { appelClaude } from "./ia.ts";
 import { POLICES, verifie } from "./styles.ts";
 
-// Aide autour de la création : baguette magique, questions avant de commencer, correction automatique après le contrôle.
+// Aide autour de la création : baguette magique (deviner un projet complet, ou proposer trois directions), discussion, correction automatique après le contrôle.
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
 const MODEL = "claude-sonnet-5-6";
 const cors = {
@@ -69,11 +69,29 @@ function retouche(html: string, reponse: string) {
   }
   return /<html[\s>]/i.test(s) && /<\/html>/i.test(s) ? s : null;
 }
-async function troisStyles(texte0: string, appli: boolean, vus: string[], avis: string) {
-  const { texte } = await claude((await consigne("styles")).replace("{POLICES}", POLICES.join(", ")), `Type : ${appli ? "appli" : "site"}\n\nLe projet :\n${texte0}\n\n${vus.length ? `Styles déjà montrés, propose autre chose :\n- ${vus.join("\n- ")}\n\n` : ""}${avis ? `Ce que la personne souhaite pour le style : ${avis}` : ""}`, 6000, 90000, null);
-  const styles = verifie(objetJson(texte).styles, appli);
-  if (styles.length < 3) throw new Error("styles illisibles : " + texte.slice(0, 200));
-  return styles;
+const court = (t: unknown, n: number) => String(t ?? "").replace(/\s+/g, " ").trim().slice(0, n);
+type Supposition = { cle: string; label: string; valeur: string; options: string[] };
+const LABELS: Record<string, string> = { type: "Type", public: "Pour qui", style: "Style", langue: "Langue", demandes: "Les visiteurs peuvent", nom: "Nom" };
+function suppositions(l: unknown): Supposition[] {
+  const o = (l && typeof l === "object" ? l : {}) as Record<string, { valeur?: unknown; options?: unknown }>;
+  return Object.keys(LABELS).map((cle) => ({ cle, label: LABELS[cle], valeur: court(o[cle]?.valeur, 60), options: [...new Set(liste(o[cle]?.options, 5, 60).map((x) => court(x, 60)))].filter((x) => x !== court(o[cle]?.valeur, 60)) })).filter((x) => x.valeur);
+}
+// deno-lint-ignore no-explicit-any
+function proposition(j: any) {
+  const appli = j?.type === "appli", [style] = verifie([j?.style], appli), projet = String(j?.projet ?? "").trim().slice(0, 6000);
+  if (projet.length < 40) return null;
+  const sup = suppositions({ ...j.suppositions, type: { valeur: appli ? "Appli" : "Site", options: [appli ? "Site" : "Appli"] } });
+  return { titre: court(j.titre, 80), type: appli ? "appli" : "site", clients: j.clients === true, nom: court(j.nom, 50), phrase: court(j.phrase, 140), projet, style, suppositions: sup };
+}
+// Une idée écrite → un seul projet complet. Un métier → trois directions. Dans les deux cas l'IA devine, elle ne demande rien.
+async function deviner(b: { idee?: string; metier?: string; vus?: unknown }) {
+  const metier = court(b.metier, 120), idee = String(b.idee ?? "").trim().slice(0, 4000), n = metier ? 3 : 1, vus = liste(b.vus, 12, 160);
+  const { texte } = await claude((await consigne("idee")).replace("{POLICES}", POLICES.join(", ")), metier
+    ? `MÉTIER touché par la personne : ${metier}\n${vus.length ? `Directions déjà montrées, propose autre chose :\n- ${vus.join("\n- ")}\n` : ""}Donne TROIS propositions.`
+    : `IDÉE écrite par la personne :\n${idee}\n\nDonne UNE SEULE proposition.`, metier ? 12000 : 6000, 110000, null);
+  const l = (Array.isArray(objetJson(texte).propositions) ? objetJson(texte).propositions : []).slice(0, n).map(proposition).filter(Boolean);
+  if (l.length < n) throw new Error("propositions illisibles : " + texte.slice(0, 200));
+  return l;
 }
 const depuis = () => new Date(Date.now() - 86400000).toISOString();
 async function client(req: Request) {
@@ -95,47 +113,34 @@ Deno.serve(async (req) => {
     const b = await req.json();
     const h = await ipHash(req);
     // Essai interne de l'administration, protégé par une clé qui n'est qu'en base
-    if (b.action === "styles_essai") {
+    if (b.action === "idee_essai") {
       const { data } = await db.from("reglages").select("valeur").eq("cle", "essai_domaine").maybeSingle();
       if (!data?.valeur?.jeton || data.valeur.jeton !== b.jeton) return json({ erreur: "Interdit." }, 403);
-      return json({ styles: await troisStyles(String(b.projet), b.type === "appli", [], "") });
+      return json({ entree: b.idee || b.metier, propositions: await deviner(b) });
     }
     const user = await client(req);
     if (!user) return json({ erreur: "Connectez-vous pour continuer.", connexion: true }, 401);
 
-    // Baguette magique : une question à la fois, puis la description du projet
-    if (b.action === "baguette") {
-      const fil = (Array.isArray(b.fil) ? b.fil : []).slice(0, 60).map((x: { question?: string; reponse?: string }) => ({ q: String(x?.question ?? "").slice(0, 300), r: String(x?.reponse ?? "").slice(0, 2500) })).filter((x: { r: string }) => x.r);
-      if (!fil.length) return json({ erreur: "Choisissez au moins une réponse." }, 400);
-      const a = await autorise(user.id, "baguette", h);
+    // Baguette magique : une idée ou un métier suffit, l'IA devine le reste
+    if (b.action === "idee") {
+      if (court(b.metier, 120).length < 2 && String(b.idee ?? "").trim().length < 10) return json({ erreur: "Décrivez votre idée en une phrase." }, 400);
+      const a = await autorise(user.id, "idee", h);
       if (!a.ok) return json({ erreur: a.erreur, payer: a.payer }, 402);
       du = a.journal;
-      const finir = b.finir === true || fil.length >= 50, ph = await photosDe(user.id, null);
-      const { texte } = await claude(await consigne("baguette"), `La discussion jusqu'ici :\n${fil.map((x: { q: string; r: string }) => `Question : ${x.q}\nRéponse : ${x.r}`).join("\n\n")}\n\n${decritPhotos(ph)}\n\n${finir ? "La personne veut terminer maintenant : donne la fin, avec ce que tu sais." : `Questions déjà posées : ${fil.length}. ${fil.length < 30 ? "Prépare le groupe suivant." : "Continue si des points importants manquent encore, sinon termine."}`}`, 9000, 100000, null);
-      const j = objetJson(texte);
-      if (j.fini && j.projet) return json({ fini: true, titre: String(j.titre ?? "").slice(0, 80), type: j.type === "appli" ? "appli" : "site", projet: String(j.projet).slice(0, 10000) });
-      const questions = (Array.isArray(j.questions) ? j.questions : []).slice(0, 6)
-        .map((q: { question?: string; choix?: unknown; plusieurs?: boolean; exemple?: string }) => ({ question: String(q?.question ?? "").slice(0, 250), choix: liste(q?.choix, 6, 90), plusieurs: q?.plusieurs !== false, exemple: String(q?.exemple ?? "").slice(0, 160) }))
-        .filter((q: { question: string }) => q.question);
-      if (!questions.length) throw new Error("réponse illisible : " + texte.slice(0, 200));
-      return json({ theme: String(j.theme ?? "").slice(0, 60), mot: String(j.mot ?? "").slice(0, 500), questions });
+      return json({ propositions: await deviner(b) });
     }
 
-    // Trois styles différents à comparer avant de lancer la création
-    if (b.action === "styles") {
-      const texte0 = String(b.projet ?? "").trim().slice(0, 10000), appli = b.type === "appli";
-      if (texte0.length < 10) return json({ erreur: "Décrivez d'abord votre projet." }, 400);
-      // Compte gratuit : 5 séries de styles en tout ; sinon 12 par jour
-      const { data: d } = await db.rpc("droits", { p_user: user.id, p_project: null }), offert = !d?.admin && !(d?.sites > 0);
-      const q = db.from("journal").select("id", { count: "exact", head: true }).eq("user_id", user.id).eq("action", "styles"), { count } = await (offert ? q : q.gte("created_at", depuis()));
-      if (offert && (count ?? 0) >= 5) return json({ erreur: "Vous avez vu toutes les propositions de style offertes. Choisissez parmi celles-ci, ou laissez l'IA choisir." }, 429);
-      if ((count ?? 0) >= 12) return json({ erreur: "Vous avez déjà vu beaucoup de styles aujourd'hui. Choisissez parmi ceux-ci, ou réessayez demain." }, 429);
-      const a = await autorise(user.id, "styles", h);
-      if (!a.ok) return json({ erreur: a.erreur, payer: a.payer }, 402);
-      du = a.journal;
-      const vus = liste(b.vus, 12, 160), avis = String(b.avis ?? "").trim().slice(0, 500);
-      const styles = await troisStyles(texte0, appli, vus, avis);
-      return json({ styles });
+    // Ce que l'IA a supposé pour ce projet : affiché en pastilles, corrigé d'un doigt
+    if (b.action === "suppositions") {
+      const p = await projet(b, user.id);
+      if (!p) return json({ erreur: "Projet introuvable." }, 404);
+      if (Array.isArray(b.l)) {
+        const l = suppositions(Object.fromEntries(b.l.slice(0, 10).map((x: Supposition) => [String(x?.cle), x]))), t = l.find((x) => x.cle === "type")?.valeur;
+        await db.from("projects").update({ suppositions: l, ...(t === "Appli" || t === "Site" ? { kind: t.toLowerCase() } : {}) }).eq("id", p.id).throwOnError();
+        return json({ l });
+      }
+      const { data } = await db.from("projects").select("suppositions").eq("id", p.id).single();
+      return json({ l: data?.suppositions ?? [] });
     }
 
     // Discussion avant de modifier un projet : l'IA comprend, questionne et tient la liste des changements
