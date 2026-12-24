@@ -84,8 +84,8 @@ async function stripe(chemin: string, corps?: Record<string, string>) {
   if (!r.ok) throw new Error("Stripe " + r.status + " " + JSON.stringify(d.error ?? d).slice(0, 200));
   return d;
 }
-// Abonnement : chaque semaine, les crédits de la formule remplacent ceux de la semaine d'avant.
-// Les crédits rechargés (achetés à part) restent toujours.
+// Abonnement : chaque semaine, les crédits de la formule s'ajoutent à ceux qui restent.
+// Rien n'est jamais perdu, même si le client arrête son abonnement.
 async function renouveler(c: Record<string, any>) {
   if (!STRIPE() || !c.stripe_abonnement || !c.renouvellement || Date.parse(c.renouvellement) > Date.now()) return c;
   try {
