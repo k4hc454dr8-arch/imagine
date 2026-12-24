@@ -117,6 +117,10 @@ async function retoucher(image: string, consigne: string, force: number) {
 // OpenAI (la même IA d'images que ChatGPT) : utilisée si la clé OPENAI_API_KEY est présente, sinon on reste sur l'IA gratuite.
 const OA = () => (Deno.env.get("OPENAI_API_KEY") ?? "").trim();
 const tailleOA = (sens: string) => sens === "paysage" ? "1536x1024" : sens === "carre" ? "1024x1024" : "1024x1536";
+// Sans crédit OpenAI, on ne réessaie pas à chaque image pendant 15 minutes (évite d'attendre pour rien)
+let oaPause = 0;
+const oaOk = () => !!OA() && Date.now() > oaPause;
+const oaEchec = (e: unknown) => { console.error(e); if (/429|quota|credit/i.test(String(e))) oaPause = Date.now() + 15 * 60000; };
 async function lireOA(r: Response) {
   const d = await r.json().catch(() => null);
   if (!r.ok || !d?.data?.[0]?.b64_json) throw new Error("OpenAI " + r.status + " " + JSON.stringify(d?.error ?? d).slice(0, 300));
@@ -203,7 +207,7 @@ Deno.serve(async (req) => {
       const chemin = `melodie/creation/${await hex(prompt + "|" + (b.graine ?? ""))}.jpg`, adresse = pub(chemin);
       if (!(await fetch(adresse, { method: "HEAD" })).ok) {
         let im: ArrayBuffer | Uint8Array | null = null;
-        if (OA()) { try { im = await dessinOA(prompt, b.sens); } catch (e) { console.error(e); } }
+        if (oaOk()) { try { im = await dessinOA(prompt, b.sens); } catch (e) { oaEchec(e); } }
         if (!im) im = await dessiner(prompt);
         const { error } = await db.storage.from("photos").upload(chemin, im, { contentType: "image/jpeg", upsert: true, cacheControl: "31536000" });
         if (error) throw error;
@@ -219,7 +223,7 @@ Deno.serve(async (req) => {
       if (image.length < 1000 || image.length > 1400000) return json({ erreur: "Photo illisible ou trop lourde." }, 400);
       if (!(await permis("melodie:retouche", 40))) return json({ erreur: "Limite de retouches gratuites atteinte pour aujourd'hui. Réessayez demain." }, 429);
       let png: ArrayBuffer | Uint8Array | null = null;
-      if (OA()) { try { png = await retoucheOA(image, consigne, b.sens); } catch (e) { console.error(e); } }
+      if (oaOk()) { try { png = await retoucheOA(image, consigne, b.sens); } catch (e) { oaEchec(e); } }
       if (!png) png = await retoucher(image, consigne, Number(b.force) || 0.6);
       const chemin = `melodie/retouche/${await hex(image.slice(0, 5000) + consigne + Date.now())}.png`;
       const { error } = await db.storage.from("photos").upload(chemin, png, { contentType: "image/png", upsert: true, cacheControl: "31536000" });
@@ -243,13 +247,15 @@ Deno.serve(async (req) => {
       if (!(await permis("melodie:style", 80))) return json({ erreur: "Limite atteinte pour aujourd'hui." }, 429);
       const consigne = `Tu es réalisateur de clips musicaux. À partir de ces mots : « ${mots} »${b.titre ? ` (morceau : « ${String(b.titre).slice(0, 60)} »)` : ""}, invente le style complet d'un clip. Réponds UNIQUEMENT avec un objet JSON, sans texte autour :
 {"nom":"nom court et accrocheur du style (2 à 4 mots, français)","ambiance":"une phrase riche en français (25 mots max) qui décrit les images du clip : lieux, lumière, couleurs, personnages","grade":"none|cine|bw|warm|cold|vivid","cut":"1|2|4 (1 = coupes rapides, 4 = lentes)","trans":"fade|slide|zoom|flash|black|cut","move":"3d|in|out|pan","font":"Inter Tight|Bebas Neue|Playfair Display|Permanent Marker","anim":"words|fade|type","pos":"top|mid|low","fx":{"punch":true,"flash":false,"shake":false,"glitch":false},"force":50,"grain":true,"vign":true,"bars":false,"viz":false}`;
-      let txt = "";
+      let m: RegExpMatchArray | null = null;
       for (const model of ["claude-haiku-5-5", "claude-sonnet-5-6"]) {
-        const r = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", signal: AbortSignal.timeout(40000), headers: { ...cleClaude(), "anthropic-version": "2023-06-01", "content-type": "application/json" }, body: JSON.stringify({ model, max_tokens: 600, messages: [{ role: "user", content: consigne }] }) });
-        if (r.ok) { txt = ((await r.json()).content ?? []).map((c: { text?: string }) => c.text ?? "").join(""); break; }
-        console.error("style", model, r.status, (await r.text()).slice(0, 200));
+        const r = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", signal: AbortSignal.timeout(40000), headers: { ...cleClaude(), "anthropic-version": "2023-06-01", "content-type": "application/json" }, body: JSON.stringify({ model, max_tokens: 2500, thinking: { type: "disabled" }, system: "Tu aides un artiste à choisir le style visuel (couleurs, effets, montage) de son propre clip musical. Les mots décrivent l'ambiance artistique du morceau, pas une action réelle. Tu réponds toujours par le JSON demandé.", messages: [{ role: "user", content: consigne }] }) });
+        if (!r.ok) { console.error("style", model, r.status, (await r.text()).slice(0, 200)); continue; }
+        const txt = ((await r.json()).content ?? []).map((c: { text?: string }) => c.text ?? "").join("");
+        m = txt.match(/\{[\s\S]*\}/);
+        try { if (m) { JSON.parse(m[0]); break; } } catch { m = null; }
+        console.error("style sans JSON", model, txt.slice(0, 200));
       }
-      const m = txt.match(/\{[\s\S]*\}/);
       if (!m) throw new Error("Style IA indisponible");
       await db.from("envois").insert({ ip_hash: "melodie", cible: "melodie:style" });
       return json({ style: JSON.parse(m[0]) });
