@@ -46,8 +46,8 @@ async function demandes(projet: string): Promise<Msg[]> {
   const l = (data ?? []) as unknown as Msg[]; for (const m of l) m.echanges = [...(m.echanges ?? [])].sort((a, b) => a.created_at.localeCompare(b.created_at));
   return l;
 }
-type Reglage = { seul: boolean; regles: string };
-async function reglage(projet: string): Promise<Reglage> { const { data } = await db.from("employes").select("seul,regles").eq("projet", projet).maybeSingle(); return data ?? { seul: false, regles: "" }; }
+type Reglage = { actif?: boolean | null; seul: boolean; regles: string }; // actif : null = jamais choisi, false = pas d'employé
+async function reglage(projet: string): Promise<Reglage> { const { data } = await db.from("employes").select("actif,seul,regles").eq("projet", projet).maybeSingle(); return data ?? { actif: null, seul: false, regles: "" }; }
 let cle: string | undefined;
 const jeton = async () => cle ??= (await db.from("reglages").select("valeur").eq("cle", "essai_domaine").maybeSingle()).data?.valeur?.jeton;
 // Tout ce qui part vers un client passe par « publier », qui prévient aussi par e-mail
@@ -201,8 +201,10 @@ async function agir(p: { id: string; html: string }, gestes: Record<string, unkn
   return { faits, valider, soucis: [...new Set(soucis)] };
 }
 
-async function noteReglage(projet: string, n: { seul?: boolean; regles?: string }) {
+async function noteReglage(projet: string, n: { actif?: boolean; seul?: boolean; regles?: string }) {
   const { data: a } = await db.from("employes").select("seul").eq("projet", projet).maybeSingle();
+  // Sans employé : plus rien d'automatique, et ses annonces quittent le site
+  if (n.actif === false) { n.seul = false; await db.from("vie").update({ retire_le: new Date().toISOString() }).eq("projet", projet).is("retire_le", null).throwOnError(); }
   // Il ne s'occupe que de ce qui arrive après le feu vert, jamais des anciennes demandes
   await db.from("employes").upsert({ projet, ...n, ...(n.seul && !a?.seul ? { depuis: new Date().toISOString() } : {}), maj: new Date().toISOString() }, { onConflict: "projet" }).throwOnError();
 }
@@ -231,11 +233,11 @@ Deno.serve(async (req) => {
     const { data: u } = await db.auth.getUser((req.headers.get("authorization") || "").replace(/^Bearer\s+/i, ""));
     if (!u.user) return json({ erreur: "Connectez-vous pour continuer.", connexion: true }, 401);
     const { data: p } = UUID.test(b.id ?? "") ? await db.from("projects").select("id,title,html,owner,suspendu,actif_jusqua").eq("id", b.id).maybeSingle() : { data: null };
-    if (!p?.html || p.owner !== u.user.id || p.suspendu) return json({ erreur: "Projet introuvable." }, 404);
+    if (!p || p.owner !== u.user.id || p.suspendu || (!p.html && b.action !== "reglage")) return json({ erreur: "Projet introuvable." }, 404);
 
     if (b.action === "etat") { const [vie, l, reg] = await Promise.all([enCours(p.id), demandes(p.id), reglage(p.id)]); return json({ vie, ...journee(l), ...reg, gerees: gerees(l) }); }
     if (b.action === "reglage") {
-      const n = { ...(typeof b.seul === "boolean" ? { seul: b.seul } : {}), ...(typeof b.regles === "string" ? { regles: b.regles.trim().slice(0, 1200) } : {}) };
+      const n = { ...(typeof b.actif === "boolean" ? { actif: b.actif } : {}), ...(typeof b.seul === "boolean" ? { seul: b.seul } : {}), ...(typeof b.regles === "string" ? { regles: b.regles.trim().slice(0, 1200) } : {}) };
       if (Object.keys(n).length) await noteReglage(p.id, n);
       return json(await reglage(p.id));
     }
@@ -247,6 +249,7 @@ Deno.serve(async (req) => {
     }
 
     if (b.action === "parler") {
+      if (!(await reglage(p.id)).actif) return json({ erreur: "Ce site n'a pas d'employé. Ajoutez-le d'abord." }, 409);
       const fil = (Array.isArray(b.fil) ? b.fil : []).slice(-10).map((x: { de?: string; t?: string }) => ({ de: x?.de === "ia" ? "ia" : "moi", t: court(x?.t, x?.de === "ia" ? 2500 : 800) })).filter((x: { t: string }) => x.t);
       if (!fil.length || fil.at(-1).de !== "moi") return json({ erreur: "Dites-moi ce que je dois faire." }, 400);
       const { data: d } = await db.rpc("droits", { p_user: u.user.id, p_project: null }), paye = Date.parse(p.actif_jusqua ?? "") > Date.now();
