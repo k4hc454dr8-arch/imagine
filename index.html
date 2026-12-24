@@ -157,7 +157,7 @@ body{background:radial-gradient(120% 60% at 100% 0,var(--bg2),transparent 62%),r
 .go:disabled{transform:none}
 .chip[aria-pressed=true],.chip[aria-pressed=true]:not(:disabled){background:linear-gradient(180deg,var(--haut),var(--bas));border-color:var(--bord);color:var(--onAccent);box-shadow:inset 0 1.5px 0 rgba(255,255,255,.35),0 3px 0 var(--bord),0 6px 10px var(--ombre)}
 .chip:disabled{border-style:dashed}
-.mic.on{background:linear-gradient(180deg,var(--fruit),var(--fruit2));border-color:var(--fruit2);color:#fff}
+.mic.on{background:linear-gradient(180deg,var(--fruit),var(--fruit2));border-color:var(--fruit2);color:#fff;outline:calc(2px + 9px*var(--son,0)) solid color-mix(in srgb,var(--fruit) 35%,transparent);transition:outline-width .15s}.mic.ecrit{opacity:.55}
 .num,.s.done .dot{background:radial-gradient(circle at 32% 26%,color-mix(in srgb,var(--or) 45%,#fff),var(--or) 45%,var(--or2));color:#3a1c00;border:0;box-shadow:0 3px 6px var(--ombre),inset 0 -3px 5px rgba(120,50,0,.28)}
 .stp{font-weight:500}
 .track{height:14px;border-radius:7px;box-shadow:inset 0 3px 5px var(--ombre)}.fill{border-radius:7px;background:linear-gradient(180deg,var(--or),var(--haut) 55%,var(--bas));box-shadow:inset 0 2px 0 rgba(255,255,255,.45)}
@@ -241,29 +241,63 @@ function applyTheme() {
 applyTheme();
 
 /* ---------- Dictée ---------- */
-const Reco = window.SpeechRecognition || window.webkitSpeechRecognition;
-let reco = null;
-function dicter(btn, field, onState) {
+// La dictée intégrée de l'iPhone reste muette dans une appli de l'écran d'accueil : Imagine enregistre la voix et la fait écrire par son serveur.
+let reco = null; // { stop(), annule(), fini } pendant une dictée
+const enWav = async (blob) => {
+  const C = window.AudioContext || window.webkitAudioContext, c = new C(), a = await c.decodeAudioData(await blob.arrayBuffer()).finally(() => c.close()), n = Math.ceil(a.duration * 16000);
+  const o = new OfflineAudioContext(1, n, 16000), s = o.createBufferSource(); s.buffer = a; s.connect(o.destination); s.start();
+  const d = (await o.startRendering()).getChannelData(0), v = new DataView(new ArrayBuffer(44 + d.length * 2)), t = (p, x) => [...x].forEach((k, q) => v.setUint8(p + q, k.charCodeAt(0)));
+  t(0, "RIFF"); v.setUint32(4, 36 + d.length * 2, true); t(8, "WAVEfmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 16000, true); v.setUint32(28, 32000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); t(36, "data"); v.setUint32(40, d.length * 2, true);
+  for (let k = 0; k < d.length; k++) v.setInt16(44 + k * 2, Math.max(-1, Math.min(1, d[k])) * 32767, true);
+  return new Blob([v], { type: "audio/wav" });
+};
+const en64 = (b) => new Promise((ok, non) => { const f = new FileReader(); f.onload = () => ok(String(f.result).split(",")[1] || ""); f.onerror = non; f.readAsDataURL(b); });
+// Envoyer pendant qu'on parle : on attend d'abord que le texte soit écrit
+const apresDictee = (f) => { if (!reco) return f(); const r = reco; r.stop(); r.fini.then((ok) => ok && f()); };
+async function dicter(btn, field, onState) {
   if (reco) { reco.stop(); return; }
-  if (!Reco) {
-    field.focus();
-    onState("Sur ce téléphone, touchez le micro 🎤 du clavier pour dicter.");
-    return;
-  }
-  reco = new Reco();
-  reco.lang = "fr-FR"; reco.continuous = true; reco.interimResults = true;
-  const base = field.value ? field.value.replace(/\s*$/, " ") : "";
-  reco.onresult = (e) => {
-    let t = "";
-    for (let i = 0; i < e.results.length; i++) t += e.results[i][0].transcript;
-    field.value = base + t;
-    field.dispatchEvent(new Event("input"));
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) { field.focus(); return onState("Sur ce téléphone, touchez le micro 🎤 du clavier pour dicter."); }
+  let flux, rec, ctx, minuteur, annule = false, arrete = false, fin; const bouts = [];
+  const etat = (mode) => { btn.classList.toggle("on", mode === "ecoute"); btn.classList.toggle("ecrit", mode === "ecrit"); btn.setAttribute("aria-pressed", String(mode === "ecoute")); btn.setAttribute("aria-label", mode === "ecoute" ? "J'ai fini de parler" : mode === "ecrit" ? "J'écris ce que vous avez dit" : "Dicter"); };
+  const ferme = () => { clearInterval(minuteur); flux?.getTracks().forEach((t) => t.stop()); ctx?.close().catch(() => {}); ctx = null; };
+  const moi = reco = { fini: new Promise((ok) => (fin = ok)), stop: () => { if (arrete) return; arrete = true; rec?.state === "recording" ? rec.stop() : rec || (annule = true); }, annule: () => { annule = true; moi.stop(); ferme(); if (reco === moi) reco = null; fin(false); } };
+  const termine = (mot, ok) => { ferme(); etat(); if (reco === moi) reco = null; if (field.isConnected && !annule) onState(mot); fin(!!ok); };
+  etat("ecoute"); onState("Autorisez le micro si le téléphone le demande…");
+  // Préparé pendant le toucher : l'iPhone refuse le son sinon
+  try { ctx = new (window.AudioContext || window.webkitAudioContext)(); ctx.resume?.(); } catch {}
+  try { flux = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
+  catch (e) { return termine(e.name === "NotAllowedError" || e.name === "SecurityError" ? "Le micro est bloqué. Autorisez-le pour Imagine dans les réglages du téléphone, ou utilisez le micro 🎤 du clavier." : "Je n'arrive pas à ouvrir le micro. Utilisez celui du clavier 🎤."); }
+  if (annule || !field.isConnected) return termine("");
+  let sonde = null, parle = 0, silence = Date.now();
+  try { const s = ctx.createMediaStreamSource(flux); sonde = ctx.createAnalyser(); sonde.fftSize = 1024; s.connect(sonde); } catch {}
+  const f = ["audio/mp4", "audio/webm;codecs=opus", "audio/webm", "audio/ogg"].find((t) => MediaRecorder.isTypeSupported?.(t));
+  try { rec = new MediaRecorder(flux, f ? { mimeType: f, audioBitsPerSecond: 48000 } : undefined); } catch { return termine("Je n'arrive pas à ouvrir le micro. Utilisez celui du clavier 🎤."); }
+  rec.ondataavailable = (e) => e.data?.size && bouts.push(e.data);
+  rec.onerror = () => termine("Le micro s'est coupé. Réessayez.");
+  rec.onstop = async () => {
+    ferme(); if (annule || !field.isConnected) return termine("");
+    if (!bouts.length || Date.now() - t0 < 500) return termine("Trop court. Touchez le micro, parlez, puis touchez-le encore.");
+    etat("ecrit"); onState("J'écris ce que vous avez dit…");
+    try {
+      const brut = new Blob(bouts, { type: rec.mimeType || f });
+      const envoie = async (son) => (await fetch(BASE + "voix", { method: "POST", headers: await entete(), body: JSON.stringify({ son: await en64(son), langue: /^fr/i.test(navigator.language || "fr") ? "fr" : "" }), signal: AbortSignal.timeout ? AbortSignal.timeout(50000) : undefined })).json();
+      // Le son du téléphone part tel quel ; s'il n'est pas compris, on le renvoie dans un format plus simple
+      let d = await envoie(brut); if (!d.texte && parle > 2) { const w = await enWav(brut).catch(() => null); if (w) d = await envoie(w); }
+      if (d.erreur) return termine(d.erreur);
+      if (!d.texte) return termine("Je n'ai rien entendu. Rapprochez-vous du micro et réessayez.");
+      if (annule || !field.isConnected) return termine("");
+      const max = field.maxLength > 0 ? field.maxLength : 1e5; field.value = ((field.value.trim() ? field.value.replace(/\s*$/, " ") : "") + d.texte).slice(0, max); field.dispatchEvent(new Event("input", { bubbles: true })); termine("", true);
+    } catch { termine("Connexion coupée. Réessayez."); }
   };
-  reco.onerror = (e) => { onState(e.error === "not-allowed" ? "Autorisez le micro dans les réglages du navigateur pour dicter." : ""); };
-  reco.onend = () => { reco = null; btn.classList.remove("on"); btn.setAttribute("aria-pressed", "false"); btn.setAttribute("aria-label", "Dicter"); if (!$("#errbox")?.textContent) onState(""); };
-  btn.classList.add("on"); btn.setAttribute("aria-pressed", "true"); btn.setAttribute("aria-label", "Arrêter la dictée");
-  onState("● J'écoute… parlez naturellement. Touchez le micro pour arrêter.", true);
-  reco.start();
+  const t0 = Date.now(); rec.start(); if (arrete) return rec.stop();
+  const v = sonde && new Uint8Array(sonde.fftSize);
+  minuteur = setInterval(() => {
+    if (!field.isConnected) return moi.annule();
+    const s = Math.floor((Date.now() - t0) / 1000); let fort = 0;
+    if (v && ctx?.state === "running") { sonde.getByteTimeDomainData(v); for (const x of v) fort = Math.max(fort, Math.abs(x - 128)); btn.style.setProperty("--son", Math.min(1, fort / 50).toFixed(2)); if (fort > 9) { parle++; silence = Date.now(); } }
+    onState(parle > 2 || s < 4 || !v || ctx?.state !== "running" ? `● Je vous écoute… ${s} s. Touchez le micro quand vous avez fini.` : "● Je n'entends rien pour l'instant. Parlez plus près du téléphone.");
+    if (s >= 90 || parle > 2 && Date.now() - silence > 4000) moi.stop(); // il s'arrête seul après 4 secondes de silence
+  }, 200);
 }
 
 /* ---------- Projets enregistrés sur ce téléphone ---------- */
@@ -425,16 +459,15 @@ function ecranCreer(msg) {
   if (cours) $("#cours").onclick = () => ecranConstruction(cours.idee, cours.modif, cours);
   const ta = $("#idee"), etat = $("#etat");
   ta.oninput = () => { brouillon = ta.value; store.set("imagine_brouillon", brouillon); };
-  $("#magie").onclick = () => { if (reco) reco.stop(); magie = {}; gardeMagie(); location.hash = "#baguette"; };
+  $("#magie").onclick = () => { if (reco) reco.annule(); magie = {}; gardeMagie(); location.hash = "#baguette"; };
   $("#mic").onclick = () => dicter($("#mic"), ta, (t) => { etat.textContent = t; etat.classList.toggle("hidden", !t); });
-  $("#go").onclick = () => {
-    if (reco) reco.stop();
+  $("#go").onclick = () => apresDictee(() => {
     const idee = ta.value.trim();
     if (idee.length < 10) { $("#errbox").textContent = "Décrivez votre projet en une ou deux phrases."; $("#errbox").classList.remove("hidden"); ta.focus(); return; }
     // Une phrase suffit : l'IA devine le reste et construit tout de suite
     magie = { etape: "comprend", texte: idee }; gardeMagie();
     if (location.hash === "#baguette") route(); else location.hash = "#baguette";
-  };
+  });
 }
 
 /* ---------- Comptoir des clips : prend la commande ; la fabrication n'est pas encore branchée ---------- */
@@ -539,7 +572,7 @@ function ecranBaguette(erreur) {
   setNav("creer"); const v = tour, e = magie.etape;
   if (e === "comprend") return comprendre(v);
   if (e === "directions") return ecranDirections(v);
-  const va = (m) => { if (reco) reco.stop(); magie = m; gardeMagie(); tour++; ecranBaguette(); scrollTo(0, 0); };
+  const va = (m) => { if (reco) reco.annule(); magie = m; gardeMagie(); tour++; ecranBaguette(); scrollTo(0, 0); };
   $("#view").innerHTML = `
   <div class="top" style="padding-top:12px"><button class="round" id="back" aria-label="Retour">${IC.back}</button>
   <p class="kicker" style="margin-top:12px">Baguette magique</p><h1 style="font-size:28px">${e === "idee" ? "Décrivez votre idée" : e === "metier" ? "Vous faites quoi ?" : "On commence comment ?"}</h1>
@@ -558,7 +591,7 @@ function ecranBaguette(erreur) {
   }
   const t = $("#idee"); t.oninput = () => { magie.texte = t.value; gardeMagie(); };
   $("#mic").onclick = () => dicter($("#mic"), t, (x) => { $("#etat").textContent = x; $("#etat").classList.toggle("hidden", !x); });
-  $("#go").onclick = () => { const x = t.value.trim(); if (x.length < 10) { $("#errbox").textContent = "Décrivez votre idée en une phrase."; $("#errbox").classList.remove("hidden"); return t.focus(); } va({ etape: "comprend", texte: x }); };
+  $("#go").onclick = () => apresDictee(() => { const x = t.value.trim(); if (x.length < 10) { $("#errbox").textContent = "Décrivez votre idée en une phrase."; $("#errbox").classList.remove("hidden"); return t.focus(); } va({ etape: "comprend", texte: x }); });
 }
 /* L'idée est écrite : l'IA devine tout, puis la construction démarre seule */
 async function comprendre(v) {
@@ -862,7 +895,7 @@ async function blocEmploye(p, disc) {
   $("#eseul").onchange = (e) => regle({ seul: e.target.checked }, e.target, e.target.checked ? "Il s'occupe des prochaines commandes." : "Vous reprenez la main.");
   $("#eregok").onclick = (e) => regle({ regles: $("#eregle").value }, e.target, "Vos règles sont notées.");
   t.oninput = () => { t.style.height = ""; t.style.height = Math.min(t.scrollHeight + 2, 140) + "px"; };
-  $("#eok").onclick = () => { if (reco) reco.stop(); parle(t.value.trim()); };
+  $("#eok").onclick = () => apresDictee(() => parle(t.value.trim()));
   $("#emic").onclick = () => dicter($("#emic"), t, (x) => { const e = $("#eetat"); if (!e) return; e.textContent = x; e.classList.toggle("hidden", !x); });
   if (c.fil.length) $("#eidees").classList.add("hidden"); dessine();
   vie = etat0.vie; jour(etat0); liste();
@@ -961,7 +994,7 @@ function discussion(p, moi) {
   if ($("#faits")) bande.pret.then(() => { const n = bande.l.filter((x) => (p.html || "").includes(x.url)); if (n.length && $("#faits")) { $("#faits").insertAdjacentHTML("beforeend", '<button class="link" id="voirfait" type="button" style="margin:0">Voir mes photos sur le site ›</button>'); let i = 0; $("#voirfait").onclick = () => montrer(n[i++ % n.length].url); } });
   async function dire(t) {
     if (attend || !t) return;
-    if (reco) reco.stop();
+    if (reco) reco.annule();
     c.fil.push({ de: "moi", t }); c.fil = c.fil.slice(-30); attend = true; inp.value = ""; inp.style.height = ""; dessine();
     $(".pense")?.scrollIntoView({ block: "center", behavior: "smooth" });
     let d; try { d = await appelIA({ action: "discuter", ...ref, fil: c.fil, changements: c.plan }, 50000); } catch { d = { erreur: "Connexion coupée. Réessayez." }; }
@@ -984,7 +1017,7 @@ function discussion(p, moi) {
   $("#dchoix").onclick = (e) => { const b = e.target.closest(".chip"); if (!b) return; b.setAttribute("aria-pressed", b.getAttribute("aria-pressed") !== "true"); pret(); };
   $("#dplan").onclick = (e) => { const b = e.target.closest("[data-i]"); if (!b) return; const [x] = c.plan.splice(+b.dataset.i, 1); c.fil.push({ de: "moi", t: "Finalement, ne faites pas : " + x }, { de: "ia", t: "D'accord, je l'enlève de la liste." }); dessine(); };
   inp.oninput = () => { inp.style.height = "auto"; inp.style.height = Math.min(inp.scrollHeight + 2, 180) + "px"; pret(); };
-  $("#send").onclick = () => dire([...pris(), inp.value.trim()].filter(Boolean).join(", "));
+  $("#send").onclick = () => apresDictee(() => dire([...pris(), inp.value.trim()].filter(Boolean).join(", ")));
   $("#mic").onclick = () => dicter($("#mic"), inp, (t) => { etat.textContent = t; etat.classList.toggle("hidden", !t); });
   if (Date.parse(p.updated_at) && store.get("imagine_modifs", {})[p.id]) $("#annuler").classList.remove("hidden");
   $("#annuler").onclick = async () => {
@@ -1393,6 +1426,7 @@ function ecranCompte(msg, avant) {
 }
 
 function route() {
+  if (reco) reco.annule();
   tour++;
   const h = location.hash.slice(1);
   if (h.startsWith("p/")) return ecranApercu(h.slice(2));
