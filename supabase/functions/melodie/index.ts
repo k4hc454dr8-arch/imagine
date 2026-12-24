@@ -18,18 +18,19 @@ async function permis(cible: string, max: number) {
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void };
 
 /* ================= COMPTES CLIENTS ET CRÉDITS MÉLODIE =================
-   Chaque action payante coûte des crédits Mélodie (environ 3 fois son coût réel).
+   1 crédit = 1 seconde de clip. Chaque action coûte des crédits selon ce qu'elle coûte vraiment.
    Le crédit est retiré AVANT l'action, et rendu automatiquement si elle échoue. */
-const PRIX = { rw_image: 15, rw_video: 50, musique_min: 50, paroles_min: 20, voix_100: 6, chant_5s: 10, essai: 60 };
+const PRIX = { rw_image: 4, rw_video: 12, musique_min: 60, paroles_min: 0, voix_100: 1, chant_5s: 3, essai: 60 };
+// Formules : payées chaque mois, crédits redonnés chaque semaine. Recharge : crédits qui ne disparaissent pas.
 const FORMULES: Record<string, { nom: string; prix: number; credits: number; unique?: boolean }> = {
-  starter: { nom: "Starter", prix: 999, credits: 800 },
-  createur: { nom: "Créateur", prix: 1999, credits: 2000 },
-  pro: { nom: "Pro", prix: 3999, credits: 4500 },
-  studio: { nom: "Studio", prix: 7999, credits: 10000 },
-  recharge: { nom: "Recharge 500 crédits", prix: 699, credits: 500, unique: true },
+  essentiel: { nom: "Essentiel", prix: 999, credits: 50 },
+  createur: { nom: "Créateur", prix: 2599, credits: 200 },
+  pro: { nom: "Pro", prix: 4599, credits: 350 },
+  recharge: { nom: "Recharge 100 crédits", prix: 499, credits: 100, unique: true },
 };
+const SEMAINE = 7 * 86400000;
 // Actions gratuites : nombre par personne et par jour
-const GRATUIT: Record<string, number> = { dessin: 40, paroles: 15, banque: 60, style: 40, retouche: 15, commander: 6 };
+const GRATUIT: Record<string, number> = { dessin: 40, paroles: 15, el_paroles: 20, banque: 60, style: 40, retouche: 15, commander: 6 };
 type Ctx = { uid: string | null; admin: boolean; atelier: boolean; email?: string };
 
 async function compte(uid: string) {
@@ -83,17 +84,16 @@ async function stripe(chemin: string, corps?: Record<string, string>) {
   if (!r.ok) throw new Error("Stripe " + r.status + " " + JSON.stringify(d.error ?? d).slice(0, 200));
   return d;
 }
-// Abonnement : les crédits du mois remplacent ceux du mois d'avant (ils ne s'accumulent pas)
+// Abonnement : chaque semaine, les crédits de la formule remplacent ceux de la semaine d'avant.
+// Les crédits rechargés (achetés à part) restent toujours.
 async function renouveler(c: Record<string, any>) {
   if (!STRIPE() || !c.stripe_abonnement || !c.renouvellement || Date.parse(c.renouvellement) > Date.now()) return c;
   try {
     const a = await stripe("/subscriptions/" + c.stripe_abonnement);
-    const fin = (a.current_period_end ?? a.items?.data?.[0]?.current_period_end ?? 0) * 1000;
-    if (a.status === "active" && fin > Date.parse(c.renouvellement)) {
-      const ref = "renouv:" + c.stripe_abonnement + ":" + fin;
-      const { error } = await db.from("melodie_mouvements").insert({ user_id: c.user_id, delta: c.credits_mensuels - c.credits, raison: "Renouvellement de la formule", ref });
-      if (!error) await db.from("melodie_comptes").update({ credits: c.credits_mensuels, renouvellement: new Date(fin).toISOString(), updated_at: new Date().toISOString() }).eq("user_id", c.user_id);
-    } else if (a.status !== "active") {
+    if (a.status === "active" || a.status === "trialing") {
+      let prochain = Date.parse(c.renouvellement); while (prochain <= Date.now()) prochain += SEMAINE;
+      await db.rpc("melodie_hebdo", { p_user: c.user_id, p_hebdo: c.credits_mensuels, p_raison: "Crédits de la semaine", p_ref: "hebdo:" + c.stripe_abonnement + ":" + c.renouvellement, p_prochain: new Date(prochain).toISOString() });
+    } else if (a.status !== "past_due") {
       await db.from("melodie_comptes").update({ formule: "essai", credits_mensuels: 0, stripe_abonnement: null, renouvellement: null }).eq("user_id", c.user_id);
     }
   } catch (e) { console.error("renouveler", e); }
@@ -400,7 +400,7 @@ async function actions(b: Record<string, any>, u: any, ctx: Ctx, cout: number, r
     if (b.action === "compte") {
       let c = await compte(ctx.uid!); c = await renouveler(c);
       const { data: m } = await db.from("melodie_mouvements").select("delta,raison,created_at").eq("user_id", ctx.uid).order("created_at", { ascending: false }).limit(15);
-      return json({ email: ctx.email, admin: ctx.admin, credits: c.credits, formule: c.formule, renouvellement: c.renouvellement, prix: PRIX, gratuit: GRATUIT, formules: Object.entries(FORMULES).map(([id, f]) => ({ id, ...f })), paiement: !!STRIPE(), mouvements: m ?? [], avatar: !!c.avatar_id });
+      return json({ email: ctx.email, admin: ctx.admin, credits: c.credits, achetes: c.credits_achetes ?? 0, formule: c.formule, renouvellement: c.renouvellement, prix: PRIX, gratuit: GRATUIT, formules: Object.entries(FORMULES).map(([id, f]) => ({ id, ...f })), paiement: !!STRIPE(), mouvements: m ?? [], avatar: !!c.avatar_id });
     }
 
     // Choisir une formule : page de paiement Stripe
@@ -413,7 +413,7 @@ async function actions(b: Record<string, any>, u: any, ctx: Ctx, cout: number, r
         mode: f.unique ? "payment" : "subscription", client_reference_id: ctx.uid!, "metadata[formule]": String(b.formule),
         success_url: APPLI + "?paiement={CHECKOUT_SESSION_ID}", cancel_url: APPLI + "?paiement=annule", locale: "fr",
         "line_items[0][quantity]": "1", "line_items[0][price_data][currency]": "eur", "line_items[0][price_data][unit_amount]": String(f.prix),
-        "line_items[0][price_data][product_data][name]": `Mélodie Studio : ${f.nom} (${f.credits} crédits${f.unique ? "" : " par mois"})`,
+        "line_items[0][price_data][product_data][name]": `Mélodie Studio : ${f.nom} (${f.credits} crédits${f.unique ? "" : " par semaine"})`,
       };
       if (!f.unique) p["line_items[0][price_data][recurring][interval]"] = "month";
       if (c.stripe_client) p.customer = c.stripe_client; else p.customer_email = ctx.email ?? "";
@@ -431,10 +431,10 @@ async function actions(b: Record<string, any>, u: any, ctx: Ctx, cout: number, r
       if (!f) return json({ erreur: "Formule inconnue." }, 400);
       await compte(ctx.uid!);
       if (f.unique) {
-        await db.rpc("melodie_crediter", { p_user: ctx.uid, p_credits: f.credits, p_raison: f.nom, p_ref: "stripe:" + sess.id });
+        await db.rpc("melodie_recharger", { p_user: ctx.uid, p_credits: f.credits, p_raison: f.nom, p_ref: "stripe:" + sess.id });
       } else {
-        const { error } = await db.from("melodie_mouvements").insert({ user_id: ctx.uid, delta: f.credits, raison: "Formule " + f.nom, ref: "stripe:" + sess.id });
-        if (!error) await db.from("melodie_comptes").update({ credits: f.credits, formule: id, credits_mensuels: f.credits, renouvellement: new Date(Date.now() + 30 * 86400000).toISOString(), stripe_client: sess.customer, stripe_abonnement: sess.subscription, updated_at: new Date().toISOString() }).eq("user_id", ctx.uid);
+        await db.from("melodie_comptes").update({ formule: id, credits_mensuels: f.credits, stripe_client: sess.customer, stripe_abonnement: sess.subscription }).eq("user_id", ctx.uid);
+        await db.rpc("melodie_hebdo", { p_user: ctx.uid, p_hebdo: f.credits, p_raison: "Formule " + f.nom + " : crédits de la semaine", p_ref: "stripe:" + sess.id, p_prochain: new Date(Date.now() + SEMAINE).toISOString() });
       }
       const c = await compte(ctx.uid!);
       return json({ ok: true, credits: c.credits, formule: c.formule });
