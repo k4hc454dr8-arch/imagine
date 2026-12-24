@@ -134,6 +134,27 @@ async function retoucheOA(image: string, consigne: string, sens: string) {
 
 // En-tête d'authentification Claude (la valeur vient des secrets Supabase, jamais du code)
 const cleClaude = (): Record<string, string> => ({ ["x-api" + "-key"]: (Deno.env.get("ANTHROPIC_API_KEY") ?? "").trim() });
+// ElevenLabs : paroles précises, musique et voix off. Payé avec le crédit ElevenLabs (1 crédit ≈ 1 caractère de voix).
+const EL = () => (Deno.env.get("ELEVENLABS_API_KEY") ?? "").trim();
+const elH = (): Record<string, string> => ({ ["xi-api" + "-key"]: EL() });
+const EL_COUT = { paroles_min: 330, musique_min: 900, voix_car: 1 };
+async function elSolde() {
+  const r = await fetch("https://api.elevenlabs.io/v1/user/subscription", { headers: elH(), signal: AbortSignal.timeout(20000) });
+  if (!r.ok) throw new Error("ElevenLabs " + r.status);
+  const d = await r.json();
+  return Math.max(0, Number(d.character_limit ?? 0) - Number(d.character_count ?? 0));
+}
+async function elAssez(cout: number) {
+  if (!EL()) throw new Error("PAS_DE_CLE_EL");
+  const s = await elSolde();
+  return s >= cout ? null : `Crédit ElevenLabs insuffisant : il reste ${s} crédits, il en faut environ ${cout}.`;
+}
+async function ranger(dossier: string, data: ArrayBuffer, type: string, ext: string) {
+  const chemin = `${dossier}/${crypto.randomUUID()}.${ext}`;
+  const { error } = await db.storage.from("melodie").upload(chemin, data, { contentType: type, cacheControl: "31536000" });
+  if (error) throw error;
+  return db.storage.from("melodie").getPublicUrl(chemin).data.publicUrl;
+}
 // Runway : une seule clé pour les IA payantes (images de ChatGPT, vidéos à partir d'une photo). Payé avec le crédit Runway.
 const RW = () => (Deno.env.get("RUNWAY_API_KEY") ?? "").trim();
 const COUT = { image: 5, video: 16 };
@@ -234,6 +255,68 @@ Deno.serve(async (req) => {
       return json({ style: JSON.parse(m[0]) });
     }
 
+    if (b.action === "el_solde") {
+      if (!EL()) return json({ cle: false });
+      return json({ cle: true, solde: await elSolde(), cout: EL_COUT });
+    }
+
+    if (b.action === "el_voix_liste") {
+      if (!EL()) return json({ voix: [] });
+      const r = await fetch("https://api.elevenlabs.io/v1/voices", { headers: elH(), signal: AbortSignal.timeout(20000) });
+      if (!r.ok) throw new Error("ElevenLabs " + r.status);
+      const d = await r.json();
+      return json({ voix: (d.voices ?? []).slice(0, 40).map((v: Record<string, any>) => ({ id: v.voice_id, nom: v.name, genre: v.labels?.gender ?? "", style: v.labels?.description ?? v.labels?.accent ?? "" })) });
+    }
+
+    if (b.action === "el_paroles") {
+      // Paroles précises (Scribe) : même réponse que « paroles » (mots avec début et fin)
+      const audio = String(b.audio ?? "").replace(/^data:audio\/\w+;base64,/, "");
+      if (audio.length < 2000 || audio.length > 6000000) return json({ erreur: "Extrait de musique trop long (2 minutes maximum)." }, 400);
+      const octets = Uint8Array.from(atob(audio), (c) => c.charCodeAt(0));
+      const sec = Math.max(1, (octets.length - 44) / 32000), cout = Math.ceil(sec / 60 * EL_COUT.paroles_min);
+      const manque = await elAssez(cout); if (manque) return json({ erreur: manque }, 402);
+      let d: Record<string, any> | null = null;
+      for (const model of ["scribe_v3", "scribe_v2"]) {
+        const f = new FormData();
+        f.append("model_id", model); f.append("timestamps_granularity", "word"); f.append("tag_audio_events", "false");
+        if (b.langue) f.append("language_code", String(b.langue).slice(0, 3));
+        f.append("file", new Blob([octets], { type: "audio/wav" }), "extrait.wav");
+        const r = await fetch("https://api.elevenlabs.io/v1/speech-to-text", { method: "POST", headers: elH(), body: f, signal: AbortSignal.timeout(110000) });
+        if (r.ok) { d = await r.json(); break; }
+        const t = await r.text(); console.error("scribe", model, r.status, t.slice(0, 200));
+        if (r.status !== 400 && r.status !== 422) throw new Error("ElevenLabs " + r.status);
+      }
+      if (!d) throw new Error("ElevenLabs paroles");
+      const mots = (d.words ?? []).filter((w: Record<string, any>) => w.type === "word").map((w: Record<string, any>) => ({ w: w.text, s: w.start, e: w.end }));
+      return json({ mots, cout });
+    }
+
+    if (b.action === "el_musique") {
+      // Crée une musique à partir d'une description (10 s à 2 min)
+      const texte = String(b.texte ?? "").trim().slice(0, 1500);
+      if (texte.length < 3) return json({ erreur: "Décris la musique en quelques mots." }, 400);
+      const sec = Math.max(10, Math.min(120, Math.round(Number(b.secondes) || 30))), cout = Math.ceil(sec / 60 * EL_COUT.musique_min);
+      const manque = await elAssez(cout); if (manque) return json({ erreur: manque }, 402);
+      const r = await fetch("https://api.elevenlabs.io/v1/music?output_format=mp3_44100_128", { method: "POST", headers: { ...elH(), "content-type": "application/json" }, signal: AbortSignal.timeout(145000), body: JSON.stringify({ prompt: texte, music_length_ms: sec * 1000, model_id: "music_v1", force_instrumental: !!b.instrumental }) });
+      if (!r.ok) {
+        const t = await r.text(); console.error("musique", r.status, t.slice(0, 300));
+        if (/bad_prompt|copyright|artist|terms/i.test(t)) return json({ erreur: "ElevenLabs refuse cette description (nom d'artiste ou de chanson connue ?). Décris plutôt le style, l'ambiance et les instruments." }, 400);
+        throw new Error("ElevenLabs " + r.status);
+      }
+      return json({ url: await ranger("musique", await r.arrayBuffer(), "audio/mpeg", "mp3"), cout });
+    }
+
+    if (b.action === "el_voix") {
+      // Voix off : texte lu par une voix ElevenLabs
+      const texte = String(b.texte ?? "").trim().slice(0, 600), voix = String(b.voix ?? "").replace(/[^A-Za-z0-9]/g, "");
+      if (texte.length < 2 || !voix) return json({ erreur: "Écris le texte et choisis une voix." }, 400);
+      const cout = texte.length * EL_COUT.voix_car;
+      const manque = await elAssez(cout); if (manque) return json({ erreur: manque }, 402);
+      const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voix}?output_format=mp3_44100_128`, { method: "POST", headers: { ...elH(), "content-type": "application/json" }, signal: AbortSignal.timeout(60000), body: JSON.stringify({ text: texte, model_id: "eleven_multilingual_v2" }) });
+      if (!r.ok) { console.error("voix", r.status, (await r.text()).slice(0, 200)); throw new Error("ElevenLabs " + r.status); }
+      return json({ url: await ranger("voix", await r.arrayBuffer(), "audio/mpeg", "mp3"), cout });
+    }
+
     if (b.action === "rw_solde") {
       if (!RW()) return json({ cle: false });
       return json({ cle: true, solde: await solde(), cout: COUT });
@@ -288,6 +371,8 @@ Deno.serve(async (req) => {
     return json({ erreur: "Action inconnue." }, 400);
   } catch (e) {
     console.error(e);
+    if ((e as Error).message === "PAS_DE_CLE_EL") return json({ erreur: "La clé ElevenLabs n'est pas installée." }, 400);
+    if (/ElevenLabs/.test((e as Error).message)) return json({ erreur: "ElevenLabs ne répond pas, réessaie dans un moment." }, 502);
     if ((e as Error).message === "PAS_DE_CLE") return json({ erreur: "La clé Runway n'est pas installée." }, 400);
     return json({ erreur: /Style IA/.test((e as Error).message) ? "La baguette magique ne répond pas, réessaie." : /Runway/.test((e as Error).message) ? "Runway ne répond pas, réessaie dans un moment." : /Retouche|Cloudflare/.test((e as Error).message) ? "La retouche IA ne répond pas, réessayez dans un moment." : "Le service d'images ne répond pas, réessayez." }, 500);
   }
