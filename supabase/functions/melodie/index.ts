@@ -15,6 +15,11 @@ async function permis(cible: string, max: number) {
   return (count ?? 0) < max;
 }
 
+async function permisHeure(cible: string, max: number) {
+  const { count } = await db.from("envois").select("id", { count: "exact", head: true }).eq("cible", cible).gte("created_at", new Date(Date.now() - 3600000).toISOString());
+  return (count ?? 0) < max;
+}
+
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void };
 
 /* ================= COMPTES CLIENTS ET CRÉDITS MÉLODIE =================
@@ -33,11 +38,24 @@ const SEMAINE = 7 * 86400000;
 const GRATUIT: Record<string, number> = { dessin: 40, paroles: 15, el_paroles: 20, banque: 60, style: 40, idee: 60, retouche: 15, commander: 6 };
 type Ctx = { uid: string | null; admin: boolean; atelier: boolean; email?: string };
 
+function emailUnique(e: string) {
+  let [nom, dom] = e.trim().toLowerCase().split("@"); if (!dom) return e;
+  nom = nom.split("+")[0];
+  if (dom === "googlemail.com") dom = "gmail.com";
+  if (dom === "gmail.com") nom = nom.replace(/\./g, "");
+  return nom + "@" + dom;
+}
 async function compte(uid: string) {
   const { data } = await db.from("melodie_comptes").select("*").eq("user_id", uid).maybeSingle();
   if (data) return data;
   await db.from("melodie_comptes").insert({ user_id: uid }).select().maybeSingle();
-  await db.rpc("melodie_crediter", { p_user: uid, p_credits: PRIX.essai, p_raison: "Crédits offerts à l'inscription", p_ref: "essai:" + uid });
+  // Crédits offerts une seule fois par vraie adresse e-mail
+  let offrir = true;
+  try {
+    const { data: u } = await db.auth.admin.getUserById(uid);
+    if (u?.user?.email) { const { error } = await db.from("melodie_essais").insert({ cle: emailUnique(u.user.email), user_id: uid }); if (error) offrir = false; }
+  } catch { /* en cas de doute, on offre */ }
+  if (offrir) await db.rpc("melodie_crediter", { p_user: uid, p_credits: PRIX.essai, p_raison: "Crédits offerts à l'inscription", p_ref: "essai:" + uid });
   return (await db.from("melodie_comptes").select("*").eq("user_id", uid).single()).data;
 }
 async function payer(ctx: Ctx, credits: number, raison: string) {
@@ -73,6 +91,30 @@ function coutAction(b: Record<string, any>) {
     case "chant": return Math.ceil(secWav(String(b.audio ?? "")) / 5 * PRIX.chant_5s);
     default: return 0;
   }
+}
+
+// Un paiement terminé chez Stripe donne ses crédits, une seule fois (même si le client ne revient pas dans l'appli)
+async function appliquerSession(uid: string, id: string): Promise<"ok" | "attente" | "introuvable" | "expire"> {
+  let sess: Record<string, any>;
+  try { sess = await stripe("/checkout/sessions/" + encodeURIComponent(id)); } catch { return "introuvable"; }
+  if (sess.client_reference_id !== uid) return "introuvable";
+  if (sess.status === "expired") return "expire";
+  if (sess.payment_status !== "paid" && sess.status !== "complete") return "attente";
+  const fid = String(sess.metadata?.formule ?? ""), f = FORMULES[fid];
+  if (!f) return "introuvable";
+  await compte(uid);
+  if (f.unique) {
+    await db.rpc("melodie_recharger", { p_user: uid, p_credits: f.credits, p_raison: f.nom, p_ref: "stripe:" + sess.id });
+  } else {
+    await db.from("melodie_comptes").update({ formule: fid, credits_mensuels: f.credits, stripe_client: sess.customer, stripe_abonnement: sess.subscription }).eq("user_id", uid);
+    await db.rpc("melodie_hebdo", { p_user: uid, p_hebdo: f.credits, p_raison: "Formule " + f.nom + " : crédits de la semaine", p_ref: "stripe:" + sess.id, p_prochain: new Date(Date.now() + SEMAINE).toISOString() });
+  }
+  return "ok";
+}
+async function paiementsEnAttente(uid: string, ids: string[]) {
+  const reste: string[] = [];
+  for (const id of ids) { const r = await appliquerSession(uid, id); if (r === "attente") reste.push(id); }
+  await db.from("melodie_comptes").update({ stripe_attente: reste }).eq("user_id", uid);
 }
 
 // Paiement par Stripe : prêt, mais actif seulement quand la clé STRIPE_MELODIE_KEY est rangée dans les secrets
@@ -350,7 +392,11 @@ Deno.serve(async (req) => {
         const { data: l } = await db.from("envois").select("created_at").eq("cible", "melodie-code:" + email).gte("created_at", heure).order("id", { ascending: false });
         if (l?.[0] && Date.parse(l[0].created_at) > Date.now() - 45000) return json({ erreur: "Un e-mail vient déjà de partir. Attends une minute." }, 429);
         if ((l?.length ?? 0) >= 6) return json({ erreur: "Trop de demandes. Réessaie dans une heure." }, 429);
-        await db.from("envois").insert({ ip_hash: "melodie", cible: "melodie-code:" + email });
+        const ip = (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || "inconnue", ipH = (await hex("melodie-ip:" + ip)).slice(0, 32);
+        const { count: parIp } = await db.from("envois").select("id", { count: "exact", head: true }).eq("cible", "melodie-code-ip").eq("ip_hash", ipH).gte("created_at", heure);
+        if ((parIp ?? 0) >= 5) return json({ erreur: "Trop de demandes depuis cet appareil. Réessaie dans une heure." }, 429);
+        if (!(await permisHeure("melodie-code-tous", 60))) return json({ erreur: "Beaucoup de demandes en ce moment. Réessaie dans quelques minutes." }, 429);
+        await db.from("envois").insert([{ ip_hash: "melodie", cible: "melodie-code:" + email }, { ip_hash: ipH, cible: "melodie-code-ip" }, { ip_hash: "melodie", cible: "melodie-code-tous" }]);
         const { data, error } = await db.auth.admin.generateLink({ type: "magiclink", email, options: { redirectTo: APPLI } });
         if (error) throw error;
         await envoyerCode(email, data.properties.email_otp);
@@ -399,7 +445,9 @@ async function actions(b: Record<string, any>, u: any, ctx: Ctx, cout: number, r
 
     // Mon compte : solde, formule, prix des actions
     if (b.action === "compte") {
-      let c = await compte(ctx.uid!); c = await renouveler(c);
+      let c = await compte(ctx.uid!);
+      if ((c.stripe_attente ?? []).length && STRIPE()) { await paiementsEnAttente(ctx.uid!, c.stripe_attente); c = await compte(ctx.uid!); }
+      c = await renouveler(c);
       const { data: m } = await db.from("melodie_mouvements").select("delta,raison,created_at").eq("user_id", ctx.uid).order("created_at", { ascending: false }).limit(15);
       return json({ email: ctx.email, admin: ctx.admin, credits: c.credits, achetes: c.credits_achetes ?? 0, formule: c.formule, renouvellement: c.renouvellement, prix: PRIX, gratuit: GRATUIT, formules: Object.entries(FORMULES).map(([id, f]) => ({ id, ...f })), paiement: !!STRIPE(), mouvements: m ?? [], avatar: !!c.avatar_id });
     }
@@ -419,24 +467,17 @@ async function actions(b: Record<string, any>, u: any, ctx: Ctx, cout: number, r
       if (!f.unique) p["line_items[0][price_data][recurring][interval]"] = "month";
       if (c.stripe_client) p.customer = c.stripe_client; else p.customer_email = ctx.email ?? "";
       const sess = await stripe("/checkout/sessions", p);
+      const attente = [...(c.stripe_attente ?? []).slice(-4), sess.id];
+      await db.from("melodie_comptes").update({ stripe_attente: attente }).eq("user_id", ctx.uid);
       return json({ url: sess.url });
     }
 
     // Retour de la page de paiement : on vérifie directement chez Stripe, puis on ajoute les crédits (une seule fois)
     if (b.action === "paiement_verifier") {
       if (!STRIPE()) return json({ erreur: "Paiement pas branché." }, 503);
-      const sess = await stripe("/checkout/sessions/" + encodeURIComponent(String(b.session ?? "")));
-      if (sess.client_reference_id !== ctx.uid) return json({ erreur: "Paiement introuvable." }, 404);
-      if (sess.payment_status !== "paid" && sess.status !== "complete") return json({ erreur: "Le paiement n'est pas terminé." }, 402);
-      const id = String(sess.metadata?.formule ?? ""), f = FORMULES[id];
-      if (!f) return json({ erreur: "Formule inconnue." }, 400);
-      await compte(ctx.uid!);
-      if (f.unique) {
-        await db.rpc("melodie_recharger", { p_user: ctx.uid, p_credits: f.credits, p_raison: f.nom, p_ref: "stripe:" + sess.id });
-      } else {
-        await db.from("melodie_comptes").update({ formule: id, credits_mensuels: f.credits, stripe_client: sess.customer, stripe_abonnement: sess.subscription }).eq("user_id", ctx.uid);
-        await db.rpc("melodie_hebdo", { p_user: ctx.uid, p_hebdo: f.credits, p_raison: "Formule " + f.nom + " : crédits de la semaine", p_ref: "stripe:" + sess.id, p_prochain: new Date(Date.now() + SEMAINE).toISOString() });
-      }
+      const r = await appliquerSession(ctx.uid!, String(b.session ?? ""));
+      if (r === "introuvable") return json({ erreur: "Paiement introuvable." }, 404);
+      if (r === "attente") return json({ erreur: "Le paiement n'est pas terminé." }, 402);
       const c = await compte(ctx.uid!);
       return json({ ok: true, credits: c.credits, formule: c.formule });
     }
@@ -528,7 +569,7 @@ async function actions(b: Record<string, any>, u: any, ctx: Ctx, cout: number, r
     if (b.action === "dessin") {
       const idee = String(b.idee ?? "").trim().slice(0, 600), sens = b.sens === "paysage" ? "wide horizontal 16:9 framing" : b.sens === "carre" ? "square framing" : "tall vertical 9:16 framing, subject centered";
       if (idee.length < 3) return json({ erreur: "Décrivez l'image en quelques mots." }, 400);
-      if (!(await permis("melodie:dessin", 60)) || !(await permis("dessins", 110))) return json({ erreur: "Limite d'images IA gratuites atteinte pour aujourd'hui. Réessayez demain." }, 429);
+      if (!(await permis("melodie:dessin", 60)) || !(await permis("dessins", 110))) return json({ quota: true, erreur: "Limite d'images IA gratuites atteinte pour aujourd'hui. Réessayez demain." }, 429);
       const prompt = `Cinematic music video still: ${idee}. ${sens}, dramatic lighting, rich colors, high detail, no text, no letters, no watermark, no logo.`;
       const chemin = `melodie/creation/${await hex(prompt + "|" + (b.graine ?? ""))}.jpg`, adresse = pub(chemin);
       if (!(await fetch(adresse, { method: "HEAD" })).ok) {
