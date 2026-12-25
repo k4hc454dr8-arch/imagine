@@ -454,7 +454,7 @@ function ecranCreer(msg) {
   <div class="prix"><p class="t">Tarif simple</p>
     <div class="deux"><div class="card"><b>Offert</b><span>Une création complète, site ou app, avec son aperçu, et tous les changements que vous voulez.</span></div>
     <div class="card fort"><b>${euros(TARIF.mise_en_ligne)}</b><span>Votre projet en ligne avec son nom de domaine en .fr, messages reçus, changements à volonté. Puis ${euros(TARIF.mois)} par mois, après ${TARIF.jours_inclus} jours inclus. Arrêt quand vous voulez.</span></div></div></div>${liensLegal()}`;
-  if (connecte()) publier({ action: "droits" }).then((d) => { const o = $("#offre"); if (!o) return; if (d.admin) { const c = $("#clip"); c.classList.remove("hidden"); c.onclick = () => (location.hash = "#clip"); } o.textContent = d.admin ? "Compte administrateur : créations illimitées" : d.creations > 0 ? `${d.creations} création${d.creations > 1 ? "s" : ""} disponible${d.creations > 1 ? "s" : ""}` : "Création offerte utilisée"; }).catch(() => {});
+  if (connecte()) publier({ action: "droits" }).then((d) => { const o = $("#offre"); if (!o) return; if (d.admin) { const c = $("#clip"); c.classList.remove("hidden"); c.onclick = () => (location.hash = "#clip"); } o.textContent = d.admin ? "Compte administrateur : créations illimitées" : d.creations > 0 ? `${d.creations} création${d.creations > 1 ? "s" : ""} disponible${d.creations > 1 ? "s" : ""}` : d.sites ? "Créations du mois utilisées" : "Création offerte utilisée"; }).catch(() => {});
   if (cours) $("#cours").onclick = () => ecranConstruction(cours.idee, cours.modif, cours);
   const va = (m) => { magie = m; gardeMagie(); location.hash = "#baguette"; };
   document.querySelectorAll("[data-cree]").forEach((b) => b.onclick = () => va({ etape: "idee", type: b.dataset.cree, texte: brouillon }));
@@ -577,7 +577,7 @@ function ecranBaguette(erreur) {
   : e === "metier" ? `<div class="metiers" role="group" aria-label="Votre métier">${METIERS.map(([i, m]) => `<button type="button" class="metier" data-m="${esc(m)}"><span aria-hidden="true">${i}</span>${esc(m)}</button>`).join("")}</div>
   <form class="card hidden" id="autre"><div class="libre"><input class="champ" id="mautre" maxlength="100" placeholder="Ex. : fleuriste, prof de guitare…" aria-label="Votre métier ou activité" autocomplete="off"><button class="send" aria-label="Valider">${IC.send}</button></div></form><p class="err ${erreur ? "" : "hidden"}" style="margin:14px 20px 0" role="alert">${esc(erreur || "")}</p>` : ""}`;
   // Plus de création disponible : on le dit tout de suite, avant d'écrire quoi que ce soit
-  if (!erreur && connecte()) publier({ action: "droits" }).then((d) => { if (tour === v && magie.etape === e && !d.admin && !d.sites && d.creations === 0) { if (reco) reco.annule(); ecranOffre("Votre création offerte est utilisée. Mettez votre projet en ligne pour en créer d'autres."); } }).catch(() => {});
+  if (!erreur && connecte()) publier({ action: "droits" }).then((d) => { if (tour === v && magie.etape === e && !d.admin && d.creations === 0) { if (!d.sites) { if (reco) reco.annule(); ecranOffre("Votre création offerte est utilisée. Mettez votre projet en ligne pour en créer d'autres."); } else ecranPlein(); } }).catch(() => {});
   $("#back").onclick = () => { if (reco) reco.annule(); if (e === "metier" && magie.type) return va({ etape: "idee", type: magie.type, texte: magie.texte }); magie = {}; gardeMagie(); location.hash = ""; };
   if (e === "metier") {
     const choisit = (m) => { if (m.length > 1) va({ etape: "directions", metier: m, type: magie.type, texte: magie.texte }); };
@@ -1156,6 +1156,12 @@ async function ecranMessages() {
 }
 
 /* ---------- Offre payante ---------- */
+function ecranPlein() {
+  if (reco) reco.annule(); tour++;
+  $("#view").innerHTML = `<div class="top"><p class="kicker">Créations du mois</p><h1 style="font-size:28px">Tout est utilisé pour l'instant</h1></div>
+  <div class="card"><p style="margin:0;font-size:15px;line-height:1.45">Vous avez utilisé toutes vos créations du mois. Une place se libère 30 jours après chacune.</p><p style="margin:10px 0 0;font-size:15px;line-height:1.45">Vos projets actuels se modifient toujours autant que vous voulez.</p><button class="go" id="versp" type="button" style="margin-top:14px">Voir mes projets</button></div>`;
+  $("#versp").onclick = () => (location.hash = "#projets"); scrollTo(0, 0);
+}
 function ecranOffre(msg) {
   const l = mine(); tour++;
   $("#view").innerHTML = `<div class="top"><p class="kicker">Continuer avec Imagine</p><h1 style="font-size:28px">${l.length ? "Mettez votre projet en ligne" : "Passez à la suite"}</h1></div>
