@@ -7,6 +7,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <title>Imagine</title>
+<!--vitrine--><meta name="description" content="Un site créé avec Imagine."><meta property="og:type" content="website"><meta property="og:title" content="Ouvrir le site"><meta property="og:description" content="Un site créé avec Imagine."><!--fin-->
 <style>
 *{box-sizing:border-box}html,body{margin:0;height:100%}
 body{display:flex;flex-direction:column;height:100dvh;background:#fff;color:#2a1f17;font:16px/1.5 system-ui,sans-serif}
@@ -29,12 +30,12 @@ body{padding-top:env(safe-area-inset-top)}footer #mes{background:linear-gradient
 <p id="msg" role="status">Chargement…</p>
 <iframe id="f" hidden title="Site"></iframe>
 <p id="info" role="status" hidden></p>
-<footer><a href="../" id="cree">Créé avec Imagine</a><button type="button" id="inst" hidden>📲 Installer</button><button type="button" id="mes" hidden>💬 Mes commandes<i id="nb" hidden></i></button><button type="button" id="sig" hidden>Signaler</button></footer>
+<footer><a href="../" id="cree">Créé avec Imagine</a><button type="button" id="inst" hidden>📲 Installer</button><button type="button" id="mes" hidden>💬 Mes commandes<i id="nb" hidden></i></button><button type="button" id="sig" hidden>Infos</button></footer>
 <dialog id="di" aria-labelledby="dit"><h2 id="dit">Ajouter à l'écran d'accueil</h2><p id="din" style="margin:0 0 6px"></p><ol id="dio" style="margin:0;padding-left:22px;line-height:1.7"></ol><form method="dialog" class="b"><button class="ok">C'est compris</button></form></dialog>
-<dialog id="d"><form method="dialog"><h2>Signaler ce site</h2><label for="m">Quel est le problème ? (arnaque, contenu illégal, copie…)</label><textarea id="m" rows="4" maxlength="1000"></textarea><p id="r" role="status"></p><div class="b"><button value="non">Fermer</button><button type="button" class="ok" id="env">Envoyer</button></div></form></dialog>
+<dialog id="d"><form method="dialog"><h2>Qui édite ce site</h2><p id="ment" style="margin:0 0 12px;font-size:14px;white-space:pre-line"></p><p id="cpt" style="margin:0 0 12px" hidden><button type="button" id="supc" style="font:inherit;min-height:44px;padding:0 14px;border:1px solid #cdbda9;border-radius:12px;background:#fff;color:#b3261e">Supprimer mon compte sur ce site</button></p><h2>Signaler ce site</h2><label for="m">Quel est le problème ? (arnaque, contenu illégal, copie…)</label><textarea id="m" rows="4" maxlength="1000"></textarea><p id="r" role="status"></p><div class="b"><button value="non">Fermer</button><button type="button" class="ok" id="env">Envoyer</button></div></form></dialog>
 <dialog id="dm" aria-labelledby="dmt"><header><h2 id="dmt">Mes commandes et messages</h2><button type="button" id="dmx" aria-label="Fermer">✕</button></header><nav id="dml" hidden></nav><div id="dmc"></div><form id="dmf"><textarea id="dmi" rows="1" maxlength="1000" placeholder="Votre message" aria-label="Votre message"></textarea><button class="ok">Envoyer</button></form><p id="dme" role="alert"></p><form id="dmr" hidden><p style="margin:0">Vous avez déjà commandé ou écrit ici ? Indiquez l'<b>e-mail</b> donné à ce moment-là : vous recevrez le lien de votre discussion.</p><input id="dmm" type="email" autocomplete="email" placeholder="vous@exemple.fr" aria-label="Votre e-mail"><button class="ok">Retrouver mes commandes</button><p id="dmo" role="status"></p></form><p class="pt" id="dmp">Discussion gardée sur ce téléphone. <button type="button" id="dmk">Copier mon lien privé</button></p></dialog>
-<script src="../cadre.js?v=10"></script>
-<script src="../outils.js?v=11"></script>
+<script src="../cadre.js?v=11"></script>
+<script src="../outils.js?v=12"></script>
 <script>
 const BASE = "https://ojvtvkfuhqxzgktinoli.supabase.co/functions/v1/", API = BASE + "publier";
 const $ = (i) => document.getElementById(i);
@@ -45,11 +46,15 @@ if (location.hash === "#retour") {
   const c = $("cree"); c.textContent = "‹ Imagine"; c.className = "ret"; c.href = "https://k4hc454dr8-arch.github.io/imagine/#projets";
   c.onclick = (e) => { if (history.length > 1) { e.preventDefault(); history.back(); } };
 }
-let minut;
+let minut, mentions = null; const invit = /^#partage=/.test(location.hash) ? location.hash : "";
 const info = (t) => { $("info").textContent = t; $("info").hidden = false; clearTimeout(minut); minut = setTimeout(() => ($("info").hidden = true), 5000); };
 const appel = (b) => fetch(API, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }).then((r) => r.json());
 (slug ? appel({ action: "site", slug }) : Promise.resolve({ erreur: "Adresse incomplète." })).then((j) => {
-  if (j.erreur) { $("msg").textContent = j.erreur; return; }
+  if (j.ailleurs && j.ailleurs !== slug) { // le site a changé d'adresse : le téléphone garde ses commandes et ses données
+    try { for (const k of ["imagine_suivi_", "imagine_visiteur_", "imagine_partage_", "imagine_mem_site_"]) { const v = localStorage.getItem(k + slug); if (v && !localStorage.getItem(k + j.ailleurs)) localStorage.setItem(k + j.ailleurs, v); } } catch (e) {}
+    location.replace(location.pathname + "?" + j.ailleurs + (lien ? "#suivi=" + lien : invit)); return;
+  }
+  mentions = j.mentions; if (j.erreur) { $("msg").textContent = j.erreur; return; }
   $("mes").hidden = !cles.length && !/envoyer\s*\(|type=["']?(tel|email)/.test(j.html); document.title = j.titre || "Site"; $("f").title = document.title;
   installer(j); $("msg").remove(); $("f").hidden = false; $("sig").hidden = false;
   afficherSite($("f"), j.html, "site_" + slug, outilsReels(BASE, slug, j.titre, info, garder)); majVie($("f"), j.vie); suivre();
@@ -108,7 +113,18 @@ $("dmk").onclick = async () => { try { await navigator.clipboard.writeText((wind
 setInterval(() => { if (!document.hidden && cles.length) suivre(); }, 20000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) suivre(); });
 if (lien) ouvrir();
-$("sig").onclick = () => { $("r").textContent = ""; $("d").showModal(); };
+$("sig").onclick = () => {
+  const m = mentions; let co = false; try { co = !!JSON.parse(localStorage.getItem("imagine_visiteur_" + slug)); } catch (e) {}
+  $("ment").textContent = (m ? [m.nom, m.adresse, m.siret && "SIRET " + m.siret, "Contact : " + m.contact].filter(Boolean).join("\n") : "L'éditeur de ce site n'a pas encore rempli ses informations.") + "\n\nCe que vous envoyez ici est transmis à l'éditeur du site. Il est rangé par Imagine.";
+  $("cpt").hidden = !co; $("r").textContent = ""; $("d").showModal();
+};
+$("supc").onclick = async () => {
+  if (!confirm("Votre compte sur ce site et tout ce que vous y avez publié seront effacés pour de bon. Continuer ?")) return;
+  const k = "imagine_visiteur_" + slug; let jeton = ""; try { jeton = JSON.parse(localStorage.getItem(k)) || ""; } catch (e) {}
+  const j = await fetch(BASE + "donnees", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ slug, op: "supprimer_compte", jeton }) }).then((r) => r.json()).catch(() => ({ erreur: "Connexion impossible, réessayez." }));
+  if (j.erreur && !j.connexion) { $("r").textContent = j.erreur; return; }
+  try { localStorage.removeItem(k); } catch (e) {} location.reload();
+};
 $("env").onclick = async () => {
   const j = await appel({ action: "signaler", slug, motif: $("m").value }).catch(() => ({ erreur: "Envoi impossible, réessayez." }));
   $("r").textContent = j.erreur || "Merci, votre signalement est enregistré."; if (!j.erreur) $("m").value = "";

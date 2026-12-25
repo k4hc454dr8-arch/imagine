@@ -28,7 +28,7 @@ const LEGAL = (() => {
         s("Qui édite Imagine", l(`Nom : ${nom()}`, `Forme : ${v("forme", "forme juridique et capital")}`, `Adresse : ${v("adresse", "adresse")}`, `SIRET : ${v("siret", "numéro SIRET")}`, `Registre : ${v("registre", "RCS et/ou RNE")}`, `TVA : ${v("tva", "numéro de TVA ou exonération")}`, `E-mail : ${mail()}`, `Téléphone : ${v("telephone", "téléphone")}`, `Directeur de la publication : ${v("responsable", "prénom et nom")}`))
         + s("Qui héberge Imagine", "Pages du site : GitHub, Inc., 88 Colin P. Kelly Jr. Street, San Francisco, CA 94107, États-Unis. Téléphone : +1 877 448 4820.", `Données et comptes : Supabase, serveurs situés dans ce pays : ${v("donnees", "pays de rangement des données")}.`)
         + s("À qui appartient le contenu", "Le nom, le logo et l'interface d'Imagine appartiennent à son éditeur. Les sites créés par les utilisateurs, avec leurs textes et leurs photos, sont publiés sous la responsabilité de ces utilisateurs.")
-        + s("Signaler un contenu", `Chaque site public créé avec Imagine a un bouton « Signaler ». Vous pouvez aussi écrire à ${mail()}.`) },
+        + s("Signaler un contenu", `Chaque site public créé avec Imagine a un bouton « Infos », où l'on peut signaler un contenu. Vous pouvez aussi écrire à ${mail()}.`) },
       conditions: { titre: "Conditions d'utilisation et de vente", texte: () =>
         `<p>En vigueur le ${v("date", "date")}.</p>`
         + s("1. Ce qu'est Imagine", `Imagine, édité par ${nom()}, crée des sites et des applis web avec une intelligence artificielle, à partir de ce que vous décrivez. Il permet ensuite de les modifier, de les mettre en ligne et de recevoir les demandes de vos visiteurs. Les coordonnées complètes de l'éditeur sont dans les mentions légales.`)

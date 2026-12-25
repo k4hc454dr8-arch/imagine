@@ -3,7 +3,7 @@ import { connexion, envoyer, pourClient, pourLimite, pourPatron, pourSignalement
 import { remplaceTexte } from "./texte.ts";
 import { epuise, vieDe } from "./vie.ts";
 import { alerte, type Controle, controle } from "./prix.ts";
-import { type Creneau, lisCreneau, occupes, qui } from "./agenda.ts";
+import { type Creneau, lisCreneau, occupes, qui, zone } from "./agenda.ts";
 
 // Mise en ligne des projets, comptes clients et signalements.
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
@@ -115,11 +115,15 @@ Deno.serve(async (req) => {
 
     // Un visiteur ouvre un site
     if (b.action === "site") {
-      const { data } = await db.from("projects").select("id,kind,publie_html,publie_titre,suspendu,actif_jusqua").eq("slug", String(b.slug || "")).maybeSingle();
+      const { data } = await db.from("projects").select("id,kind,publie_html,publie_titre,suspendu,actif_jusqua,mentions").eq("slug", String(b.slug || "")).maybeSingle();
+      if (!data) { // ancienne adresse : elle mène à la nouvelle
+        const { data: v } = await db.from("adresses_anciennes").select("projects(slug)").eq("slug", String(b.slug || "")).maybeSingle(), n = (v?.projects as unknown as { slug?: string } | null)?.slug;
+        if (n) return json({ ailleurs: n });
+      }
       if (!data?.publie_html) return json({ erreur: "Ce site n'existe pas ou n'est plus en ligne." }, 404);
       if (data.suspendu) return json({ erreur: "Ce site a été suspendu." }, 403);
       if (!(Date.parse(data.actif_jusqua) > Date.now())) return json({ erreur: "Ce site est en pause." }, 403);
-      return json({ html: data.publie_html, titre: data.publie_titre, appli: data.kind === "appli", vie: await vieDe(db, data.id) });
+      return json({ html: data.publie_html, titre: data.publie_titre, appli: data.kind === "appli", mentions: data.mentions, vie: await vieDe(db, data.id) });
     }
 
     // Le site déjà ouvert vérifie de temps en temps s'il y a une annonce ou une rupture
@@ -130,18 +134,20 @@ Deno.serve(async (req) => {
 
     // Les moments déjà réservés, pour que chaque visiteur voie le même agenda
     if (b.action === "agenda") {
-      const { data: p } = await db.from("projects").select("id,suspendu,actif_jusqua").eq("slug", String(b.slug || "")).not("publie_html", "is", null).maybeSingle();
+      const { data: p } = await db.from("projects").select("id,suspendu,actif_jusqua,fuseau").eq("slug", String(b.slug || "")).not("publie_html", "is", null).maybeSingle();
       if (!p || p.suspendu || !(Date.parse(p.actif_jusqua) > Date.now())) return json({ erreur: "Ce site n'est plus en ligne." }, 404);
-      return json({ occupes: await occupes(db, p.id, b.du, b.au) });
+      return json({ occupes: await occupes(db, p.id, b.du, b.au, zone(p.fuseau)) });
     }
 
     // Quel site afficher pour ce nom de domaine ?
     if (b.action === "adresse") {
       let id: string | null = null;
       if (b.domaine) { const { data } = await db.from("domaines").select("projet").eq("domaine", String(b.domaine).toLowerCase().slice(0, 80)).in("etat", ["dns", "actif"]).maybeSingle(); id = data?.projet ?? null; if (!id) return json({ erreur: "Ce site n'est pas encore en ligne." }, 404); }
-      const q = db.from("projects").select("slug,publie_titre").not("publie_html", "is", null);
+      const q = db.from("projects").select("slug,publie_titre,publie_html").not("publie_html", "is", null);
       const { data } = await (id ? q.eq("id", id) : q.eq("slug", String(b.slug || ""))).maybeSingle();
-      return data ? json({ slug: data.slug, titre: data.publie_titre }) : json({ erreur: "Ce site n'est pas en ligne." }, 404);
+      const h = data?.publie_html ?? "", m = h.match(/<meta[^>]*name=["']description["'][^>]*>/i)?.[0].match(/content=(["'])(.*?)\1/i)?.[2] ?? "";
+      const lisible = m.replace(/&(amp|lt|gt|quot|#39|apos|nbsp);/g, (_: string, x: string) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'", apos: "'", nbsp: " " }[x]!)), photo = h.match(/https:\/\/[a-z0-9]+\.supabase\.co\/storage\/v1\/object\/public\/photos\/(?!cartes)[\w\/.-]+\.jpg/i)?.[0];
+      return data ? json({ slug: data.slug, titre: data.publie_titre, description: lisible.slice(0, 200), image: photo }) : json({ erreur: "Ce site n'est pas en ligne." }, 404);
     }
 
     if (b.action === "signaler") {
@@ -162,7 +168,7 @@ Deno.serve(async (req) => {
 
     // Un visiteur envoie un message, une réservation ou une commande au propriétaire du site
     if (b.action === "message") {
-      const { data: p } = await db.from("projects").select("id,suspendu,publie_html,actif_jusqua").eq("slug", String(b.slug || "")).maybeSingle();
+      const { data: p } = await db.from("projects").select("id,suspendu,publie_html,actif_jusqua,fuseau").eq("slug", String(b.slug || "")).maybeSingle();
       if (!p?.publie_html || p.suspendu || !(Date.parse(p.actif_jusqua) > Date.now())) return json({ erreur: "Ce site n'est plus en ligne." }, 404);
       const champs: Record<string, string> = {};
       for (const [k, v] of Object.entries(b.champs && typeof b.champs === "object" ? b.champs : {}).slice(0, 30)) {
@@ -174,6 +180,10 @@ Deno.serve(async (req) => {
         if (cle && val) champs[cle] = val;
       }
       if (!Object.keys(champs).length) return json({ erreur: "Le message est vide." }, 400);
+      // Même envoi répété après une coupure : la demande est déjà là, on rend sa clé sans en créer une deuxième
+      const cle = UUID.test(b.cle ?? "") ? b.cle as string : null;
+      const dejaLa = async () => cle ? (await db.from("messages").select("suivi").eq("project_id", p.id).eq("cle", cle).maybeSingle()).data?.suivi as string | undefined : undefined;
+      const deja = await dejaLa(); if (deja) return json({ ok: true, suivi: deja });
       if (b.type === "commande" || b.type === "reservation") {
         const nom = epuise(champs, (await vieDe(db, p.id)).ruptures);
         if (nom) return json({ erreur: `« ${nom} » n'est plus disponible pour le moment. Choisissez autre chose.`, epuise: nom }, 409);
@@ -186,7 +196,7 @@ Deno.serve(async (req) => {
       let c: Controle | null = b.libere ? null : controle(type, champs, p.publie_html);
       let suivi: string;
       if (b.creneau && type === "reservation") {
-        const r: Creneau | string = lisCreneau(b.creneau); if (typeof r === "string") return json({ erreur: r }, 400);
+        const r: Creneau | string = lisCreneau(b.creneau, zone(p.fuseau)); if (typeof r === "string") return json({ erreur: r }, 400);
         // Une même connexion ne peut pas remplir l'agenda à elle seule
         const { count: pris } = await db.from("messages").select("id,creneaux!inner(id)", { count: "exact", head: true }).eq("project_id", p.id).eq("ip_hash", h).gte("created_at", depuis);
         if ((pris ?? 0) >= 6) return json({ erreur: "Vous avez déjà réservé plusieurs moments aujourd'hui. Contactez directement le propriétaire." }, 429);
@@ -194,10 +204,17 @@ Deno.serve(async (req) => {
         if (r.avec && !p.publie_html.normalize("NFC").toLowerCase().includes(r.avec)) c = { etat: "suspect", recu: 0, note: "Cette réservation est pour un nom absent de votre site. Vérifiez avant de confirmer." };
         const { data, error } = await db.rpc("reserver", { p_projet: p.id, p_type: type, p_champs: champs, p_ip: h, p_controle: c, p_avec: r.avec, p_debut: r.debut, p_duree: r.duree });
         if (error) throw error;
-        if (!data) return json({ erreur: "Ce créneau vient d'être réservé par quelqu'un d'autre. Choisissez-en un autre.", pris: true }, 409);
+        if (!data) {
+          // Le premier envoi a pu passer pendant qu'on attendait : c'est peut-être sa propre réservation
+          const { data: l } = await db.from("messages").select("suivi,champs").eq("project_id", p.id).eq("ip_hash", h).eq("type", type).is("supprime_le", null).gte("created_at", new Date(Date.now() - 600000).toISOString()).limit(20), mien = cle && l?.find((x) => JSON.stringify(x.champs) === JSON.stringify(champs));
+          if (mien) return json({ ok: true, suivi: mien.suivi });
+          return json({ erreur: "Ce créneau vient d'être réservé par quelqu'un d'autre. Choisissez-en un autre.", pris: true }, 409);
+        }
+        if (cle) await db.from("messages").update({ cle }).eq("suivi", data);
         suivi = data;
       } else {
-        const { data: neuf, error } = await db.from("messages").insert({ project_id: p.id, type, champs, ip_hash: h, controle: c }).select("suivi").single();
+        const { data: neuf, error } = await db.from("messages").insert({ project_id: p.id, type, champs, ip_hash: h, controle: c, cle }).select("suivi").single();
+        if (error?.code === "23505") { const s = await dejaLa(); if (s) return json({ ok: true, suivi: s }); }
         if (error) throw error;
         suivi = neuf.suivi;
       }
@@ -217,7 +234,7 @@ Deno.serve(async (req) => {
     if (b.action === "suivi_retrouver") {
       const email = String(b.email ?? "").trim().toLowerCase(), h = await ipHash(req), heure = new Date(Date.now() - 3600000).toISOString();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 200) return json({ erreur: "Écrivez une adresse e-mail valide." }, 400);
-      const { data: p } = await db.from("projects").select("id,slug,title,publie_titre,suspendu,publie_html,actif_jusqua").eq("slug", String(b.slug || "")).maybeSingle();
+      const { data: p } = await db.from("projects").select("id,slug,title,publie_titre,suspendu,publie_html,actif_jusqua,fuseau").eq("slug", String(b.slug || "")).maybeSingle();
       if (!p?.publie_html || p.suspendu || !(Date.parse(p.actif_jusqua) > Date.now())) return json({ erreur: "Ce site n'est plus en ligne." }, 404);
       if (!pret()) return json({ erreur: "Ce service n'est pas disponible pour le moment." }, 503);
       const { count: a } = await db.from("envois").select("id", { count: "exact", head: true }).eq("cible", "suivi:" + email).gte("created_at", heure);
@@ -230,7 +247,7 @@ Deno.serve(async (req) => {
         const { data: d } = await db.from("domaines").select("domaine").eq("projet", p.id).eq("etat", "actif").maybeSingle();
         const base = d ? `https://${d.domaine}/` : `https://k4hc454dr8-arch.github.io/imagine/s/?${p.slug}`;
         const NOMS: Record<string, string> = { contact: "Contact", reservation: "Réservation", commande: "Commande", devis: "Devis", inscription: "Inscription" };
-        const m = retrouver(p.publie_titre || p.title || "ce site", miens.map((x) => ({ quoi: NOMS[x.type] ?? "Message", quand: new Date(x.created_at).toLocaleDateString("fr-FR", { day: "numeric", month: "long", timeZone: "Europe/Paris" }), lien: `${base}#suivi=${x.suivi}` })));
+        const m = retrouver(p.publie_titre || p.title || "ce site", miens.map((x) => ({ quoi: NOMS[x.type] ?? "Message", quand: new Date(x.created_at).toLocaleDateString("fr-FR", { day: "numeric", month: "long", timeZone: zone(p.fuseau) }), lien: `${base}#suivi=${x.suivi}` })));
         await envoyer(email, m.sujet, m.html, m.text);
       }
       return json({ ok: true });
@@ -430,9 +447,23 @@ Deno.serve(async (req) => {
       return json({ ok: true, fois: r.fois, en_ligne: enLigne, attente: !!p.publie_html && !enLigne });
     }
 
+    // Qui édite le site : affiché aux visiteurs dans « Infos »
+    if (b.action === "mentions") {
+      if (!UUID.test(b.id ?? "")) return json({ erreur: "Projet introuvable." }, 404);
+      if (!user) return json({ erreur: "Connectez-vous pour continuer.", connexion: true }, 401);
+      const { data: p } = await db.from("projects").select("mentions").eq("id", b.id).eq("owner", user.id).maybeSingle();
+      if (!p) return json({ erreur: "Projet introuvable." }, 404);
+      if (!b.valeurs) return json({ mentions: p.mentions });
+      const v = (k: string) => String(b.valeurs?.[k] ?? "").replace(/[<>\p{Cc}]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 200), m = { nom: v("nom"), adresse: v("adresse"), contact: v("contact"), siret: v("siret").replace(/\s/g, "") };
+      if (!m.nom || !m.contact) return json({ erreur: "Indiquez au moins votre nom et un moyen de vous joindre." }, 400);
+      if (m.siret && !/^\d{14}$/.test(m.siret)) return json({ erreur: "Le SIRET doit avoir 14 chiffres." }, 400);
+      await db.from("projects").update({ mentions: m }).eq("id", b.id).throwOnError();
+      return json({ mentions: m });
+    }
+
     if (b.action === "publier" || b.action === "retirer") {
       if (!UUID.test(b.id)) return json({ erreur: "Projet introuvable." }, 404);
-      const { data: p } = await db.from("projects").select("id,edit_token,html,title,status,slug,suspendu,owner,travail,actif_jusqua").eq("id", b.id).maybeSingle();
+      const { data: p } = await db.from("projects").select("id,edit_token,html,title,status,slug,suspendu,owner,travail,actif_jusqua,fuseau").eq("id", b.id).maybeSingle();
       if (!p || p.edit_token !== b.token) return json({ erreur: "Projet introuvable." }, 404);
       if (b.action === "retirer") {
         await db.from("projects").update({ publie_html: null, publie_le: null }).eq("id", p.id);
@@ -445,6 +476,8 @@ Deno.serve(async (req) => {
       if (p.travail) return json({ erreur: "Un changement est en cours. Attendez qu'il soit fini." }, 409);
       const slug = String(b.slug || p.slug || "").toLowerCase();
       if (!/^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/.test(slug)) return json({ erreur: "L'adresse doit faire 3 à 40 caractères : lettres sans accent, chiffres et tirets." }, 400);
+      // L'heure du commerce est celle du téléphone du propriétaire, notée une seule fois
+      if (!p.fuseau && b.fuseau) await db.from("projects").update({ fuseau: zone(b.fuseau) }).eq("id", p.id);
       // Mise en ligne réservée aux projets payés (l'administrateur publie gratuitement)
       let actif = p.actif_jusqua;
       if (!(Date.parse(actif) > Date.now())) {

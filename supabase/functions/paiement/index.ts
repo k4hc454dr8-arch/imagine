@@ -1,6 +1,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { stripe, modeCle } from "./stripe.ts";
 import { pageUnique, vivant } from "./unique.ts";
+import { courriel } from "./courriel.ts";
 
 // Paiement de la mise en ligne (une fois) puis abonnement mensuel, avec Stripe.
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
@@ -31,8 +32,9 @@ async function applique(abo: Abo) {
   const id = abo?.metadata?.projet;
   if (!UUID.test(id ?? "")) return null;
   const bon = ["active", "trialing", "past_due"].includes(abo.status);
-  const fin = bon ? new Date((abo.current_period_end + 3 * 86400) * 1000) : new Date();
-  const { data: p } = await db.from("projects").select("abonnement,actif_jusqua,html,title,slug,publie_html").eq("id", id).maybeSingle();
+  // Carte refusée : Stripe a déjà avancé la période, on compte donc 3 jours depuis le jour du prélèvement raté
+  const fin = bon ? new Date(((abo.status === "past_due" ? abo.current_period_start : abo.current_period_end) + 3 * 86400) * 1000) : new Date();
+  const { data: p } = await db.from("projects").select("owner,abonnement,abonnement_statut,actif_jusqua,html,title,slug,publie_html").eq("id", id).maybeSingle();
   if (!p) return null;
   if (!bon && p.abonnement && p.abonnement !== abo.id) return null; // ancien abonnement : ne touche pas au nouveau
   // Dernier filet : si un autre abonnement paie déjà ce site, celui-ci s'arrête sans jamais être prélevé au mois
@@ -49,6 +51,10 @@ async function applique(abo: Abo) {
   if (bon && !p.publie_html && p.slug && p.html && p.abonnement !== abo.id) Object.assign(maj, { publie_html: p.html, publie_titre: p.title, publie_le: new Date().toISOString() });
   const { error } = await db.from("projects").update(maj).eq("id", id);
   if (error) throw error;
+  if (abo.status === "past_due" && p.abonnement_statut !== "past_due" && p.owner) {
+    const { data: u } = await db.auth.admin.getUserById(p.owner);
+    if (u.user?.email) await courriel(u.user.email, "Votre paiement Imagine n'est pas passé", `Le paiement mensuel de « ${p.title ?? "votre site"} » a été refusé.\n\nVotre site reste en ligne 3 jours. Pour le garder ensuite, ouvrez Imagine, allez dans Compte, « Abonnements et factures », puis changez de carte.\n\n${APPLI}#compte/abonnements`).catch((e) => console.error(e));
+  }
   return { actif: bon };
 }
 // Stripe prévient Imagine à chaque renouvellement ou arrêt : l'adresse est créée toute seule au premier paiement
@@ -57,6 +63,15 @@ async function webhook() {
   if (w?.secret) return;
   const r = await stripe("webhook_endpoints", { url: Deno.env.get("SUPABASE_URL") + "/functions/v1/paiement", description: "Imagine", api_version: "2024-06-20", enabled_events: ["checkout.session.completed", "customer.subscription.updated", "customer.subscription.deleted", "invoice.paid"] });
   await db.from("reglages").upsert({ cle: "webhook_" + mode, valeur: { id: r.id, secret: r.secret } });
+}
+// Page Stripe du client : factures, carte, résiliation
+async function portail(client: string, mode: string, projet: string): Promise<string> {
+  let conf = (await reglage("portail_" + mode))?.id;
+  if (!conf) {
+    conf = (await stripe("billing_portal/configurations", { business_profile: { headline: "Gérer votre abonnement Imagine" }, features: { invoice_history: { enabled: true }, payment_method_update: { enabled: true }, subscription_cancel: { enabled: true, mode: "at_period_end" } } })).id;
+    await db.from("reglages").upsert({ cle: "portail_" + mode, valeur: { id: conf } });
+  }
+  return (await stripe("billing_portal/sessions", { customer: client, configuration: conf, locale: "fr", return_url: APPLI + "?projet=" + projet })).url;
 }
 async function signe(corps: string, entete: string) {
   const p = Object.fromEntries(entete.split(",").map((x) => x.split("=") as [string, string])), w = await reglage("webhook_" + modeCle());
@@ -109,7 +124,12 @@ Deno.serve(async (req) => {
       if (p.abonnement) {
         const a = await existe("subscriptions/" + p.abonnement);
         if (!a) { p.abonnement = null; await db.from("projects").update({ abonnement: null, abonnement_statut: null }).eq("id", p.id).throwOnError(); }
-        else if (["active", "trialing", "past_due"].includes(a.status)) { await applique(a); return json({ deja: true }); }
+        else if (["active", "trialing", "past_due"].includes(a.status)) {
+          await applique(a);
+          // Carte refusée : la personne règle ce mois-là au lieu de tourner en rond
+          if (a.status === "past_due" && c?.stripe_client) return json({ url: await portail(c.stripe_client, mode, p.id) });
+          return json({ deja: true });
+        }
       }
       const t = await reglage("tarif");
       let sc = c?.stripe_client;
@@ -137,13 +157,7 @@ Deno.serve(async (req) => {
 
     if (b.action === "gerer") {
       if (!c?.stripe_client || !(await existe("customers/" + c.stripe_client))) return json({ erreur: "Aucun abonnement." }, 404);
-      let conf = (await reglage("portail_" + mode))?.id;
-      if (!conf) {
-        conf = (await stripe("billing_portal/configurations", { business_profile: { headline: "Gérer votre abonnement Imagine" }, features: { invoice_history: { enabled: true }, payment_method_update: { enabled: true }, subscription_cancel: { enabled: true, mode: "at_period_end" } } })).id;
-        await db.from("reglages").upsert({ cle: "portail_" + mode, valeur: { id: conf } });
-      }
-      const s = await stripe("billing_portal/sessions", { customer: c.stripe_client, configuration: conf, locale: "fr", return_url: APPLI + "?projet=" + p.id });
-      return json({ url: s.url });
+      return json({ url: await portail(c.stripe_client, mode, p.id) });
     }
     return json({ erreur: "Action inconnue." }, 400);
   } catch (e) {

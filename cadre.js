@@ -296,6 +296,12 @@
     if (z) { z.textContent = ""; z.hidden = !iframe.vie.annonces.length; for (const t of iframe.vie.annonces) { const p = document.createElement("p"); p.style.margin = "2px 0"; p.textContent = "📢 " + t; z.append(p); } }
     if (iframe.contentWindow) iframe.contentWindow.postMessage({ imagine: "vie", ruptures: iframe.vie.ruptures }, "*");
   };
+  // Plus de place sur le téléphone : on le dit tout de suite, au lieu de perdre la suite en silence
+  function pleine(iframe, oui) {
+    let z = iframe.parentNode.querySelector(".pleine"); if (!oui) { if (z) z.remove(); return; } if (z) return;
+    z = document.createElement("div"); z.className = "pleine"; z.setAttribute("role", "alert"); z.style.cssText = "flex:none;background:#b3261e;color:#fff;font:600 15px/1.4 system-ui,sans-serif;text-align:center;padding:9px 14px";
+    z.textContent = "⚠️ Mémoire pleine : vos derniers ajouts ne sont pas enregistrés. Effacez d'anciens éléments."; iframe.before(z);
+  }
   window.afficherSite = function (iframe, html, cle, outils, controle) {
     const k = "imagine_mem_" + cle; let init = {};
     try { init = (!controle && JSON.parse(localStorage.getItem(k))) || {}; } catch (e) {}
@@ -303,7 +309,7 @@
     addEventListener("message", function ecoute(e) {
       if (!iframe.isConnected) return removeEventListener("message", ecoute);
       if (e.source !== iframe.contentWindow || !e.data) return;
-      if (e.data.imagine === "memoire" && !controle) { const t = JSON.stringify(e.data.o || {}); if (t.length < 300000) try { localStorage.setItem(k, t); } catch (x) {} }
+      if (e.data.imagine === "memoire" && !controle) { const t = JSON.stringify(e.data.o || {}); let ok = t.length < 1500000; if (ok) try { localStorage.setItem(k, t); } catch (x) { ok = false; } pleine(iframe, !ok); }
       if (e.data.imagine === "demande") {
         const rep = (x) => e.source && e.source.postMessage({ imagine: "recu", id: e.data.id, ...x }, "*");
         Promise.resolve().then(() => outils(String(e.data.nom), e.data.args || {})).then((r) => rep({ r }), (x) => rep({ erreur: (x && x.message) || "Action impossible, réessayez." }));

@@ -98,6 +98,8 @@
     // Lien d'invitation : …#partage=CODE
     let invite = (location.hash.match(/^#partage=([a-z0-9]{8})$/i) || [])[1]?.toUpperCase();
     if (invite) { history.replaceState(null, "", location.pathname + location.search); if (P.lit()?.code === invite) invite = null; }
+    const envois = new Map(); // un envoi répété après une coupure garde la même clé : une seule commande arrive
+    const cleDe = (a) => { const t = JSON.stringify(a), x = envois.get(t); if (x && Date.now() - x.d < 900000) return x.c; const c = crypto.randomUUID(); envois.set(t, { c, d: Date.now() }); return c; };
     return async (nom, a) => {
       if (nom === "carte") return plan(a);
       if (nom === "partage_etat") {
@@ -114,7 +116,8 @@
         catch (e) { if (e.fini) { info("Le partage est terminé sur ce téléphone. Vos données y restent."); return { fini: true }; } if (e.trop) { info(e.message); return { trop: true }; } throw e; }
       }
       if (nom === "envoyer") {
-        let r; try { r = await post("publier", { action: "message", type: a.type, champs: a.champs, ...(a.creneau ? { creneau: a.creneau } : {}), ...(a.libere ? { libere: a.libere, jetons: lit("imagine_suivi_" + slug, []) } : {}) }); } catch (e) { info("Non envoyé : " + e.message); throw e; }
+        let r; try { r = await post("publier", { action: "message", cle: cleDe(a), type: a.type, champs: a.champs, ...(a.creneau ? { creneau: a.creneau } : {}), ...(a.libere ? { libere: a.libere, jetons: lit("imagine_suivi_" + slug, []) } : {}) }); } catch (e) { info("Non envoyé : " + e.message); throw e; }
+        if (r.suivi) setTimeout(() => envois.delete(JSON.stringify(a)), 60000); // au-delà d'une minute, c'est une nouvelle commande
         if (suivi && r.suivi) suivi(r.suivi);
         info("✓ Bien transmis. La réponse arrivera dans « Mes commandes », en bas."); return { ok: true };
       }

@@ -91,6 +91,23 @@ Deno.serve(async (req) => {
       const [{ data: m }, { data: f }] = await Promise.all([ids.length ? db.from("messages").select("project_id,type,champs,created_at,confirme_le,echanges(de,texte,created_at)").in("project_id", ids).order("id").limit(5000) : Promise.resolve({ data: [] }), db.from("photos").select("*").eq("user_id", user.id)]);
       return json({ compte: { email: user.email, ...profil(c), depuis: user.created_at }, projets: p, messages: m, photos: (f ?? []).map((x) => ({ adresse: RACINE + x.chemin, description: x.description, date: x.created_at })) });
     }
+    // Effacer un seul projet, avec son site, ses messages, ses photos et son abonnement
+    if (b.action === "supprimer_projet") {
+      if (b.mot !== "SUPPRIMER") return json({ erreur: "Écrivez SUPPRIMER pour confirmer." }, 400);
+      const { data: p } = /^[0-9a-f-]{36}$/i.test(b.id ?? "") ? await db.from("projects").select("id,abonnement,html,publie_html").eq("id", b.id).eq("owner", user.id).maybeSingle().throwOnError() : { data: null };
+      if (!p) return json({ erreur: "Projet introuvable." }, 404);
+      const { count } = await db.from("domaines").select("projet", { count: "exact", head: true }).eq("projet", p.id).not("etat", "in", "(choisi,erreur)").throwOnError();
+      if (count) return json({ erreur: "Ce projet a un nom de domaine à votre nom. Écrivez-nous dans « Aide » pour qu'on vous le rende avant de supprimer." }, 409);
+      if (p.abonnement) await stripe("DELETE", "subscriptions/" + p.abonnement);
+      const [{ data: f }, { data: d }, { data: autres }] = await Promise.all([db.from("photos").select("id,chemin").eq("user_id", user.id).eq("project_id", p.id).throwOnError(), db.from("dessins").select("chemin").eq("projet", p.id).throwOnError(), db.from("projects").select("html,publie_html").eq("owner", user.id).neq("id", p.id).throwOnError()]);
+      // Une photo encore utilisée par un autre projet est gardée
+      const ailleurs = (autres ?? []).map((x) => (x.html ?? "") + (x.publie_html ?? "")).join(""), perdues = (f ?? []).filter((x) => !ailleurs.includes(x.chemin)), l = [...perdues, ...(d ?? [])].map((x) => x.chemin as string);
+      await db.from("domaines").delete().eq("projet", p.id).throwOnError();
+      await db.from("projects").delete().eq("id", p.id).eq("owner", user.id).throwOnError();
+      if (perdues.length) await db.from("photos").delete().in("id", perdues.map((x) => x.id)).throwOnError();
+      if (l.length) await PHOTOS.remove(l);
+      return json({ ok: true });
+    }
     if (b.action === "supprimer") {
       if (b.mot !== "SUPPRIMER") return json({ erreur: "Écrivez SUPPRIMER pour confirmer." }, 400);
       if (c.admin) return json({ erreur: "Ce compte dirige Imagine : il ne peut pas être supprimé d'ici." }, 403);

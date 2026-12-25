@@ -3,6 +3,7 @@ import { chercher, libre } from "./noms.ts";
 import { clesPresentes, ovh } from "./ovh.ts";
 import { cf } from "./cloudflare.ts";
 import { SCRIPT } from "./affichage.ts";
+import { courriel } from "./courriel.ts";
 
 // Noms de domaine : recherche, choix avant le paiement, puis achat chez OVH et branchement chez Cloudflare.
 // Un achat ne part que si le projet est payé ET que reglages.achat_domaines l'autorise.
@@ -15,6 +16,15 @@ const PRIX_MAX_HT = 8; // au-delà (nom « premium »), on n'achète pas
 type Ligne = any;
 const vue = (d: Ligne) => d && ({ domaine: d.domaine, etat: d.etat, note: d.note });
 const maj = async (id: string, v: Record<string, unknown>) => { const { error } = await db.from("domaines").update({ ...v, maj: new Date().toISOString() }).eq("id", id); if (error) throw error; };
+
+// Un nom bloqué ne doit jamais attendre en silence : l'administration est prévenue
+async function previent(d: Ligne, pourquoi: string) {
+  try {
+    const { data } = await db.from("clients").select("user_id").eq("admin", true).order("created_at").limit(1), a = data?.[0] ? (await db.auth.admin.getUserById(data[0].user_id)).data.user?.email : null;
+    if (a) await courriel(a, `Nom de domaine bloqué : ${d.domaine}`, `Étape : ${d.etat}\nCommande OVH : ${d.commande_ovh ?? "aucune"}\nRaison : ${pourquoi}\n\nLe client attend son nom. Regardez votre compte OVH.`);
+  } catch (e) { console.error("alerte", (e as Error).message); }
+}
+const bloque = async (d: Ligne, note: string) => { await maj(d.id, { etat: "a_verifier", note }); await previent(d, note); };
 
 // Prépare la commande sans la valider. OVH contrôle ici que le titulaire est accepté.
 async function panier(domaine: string, contact: number) {
@@ -48,10 +58,14 @@ function titulaire(t: any): { contact?: Record<string, unknown>; erreur?: string
 
 // Fait avancer un nom de domaine d'autant d'étapes que possible
 async function avancer(d: Ligne) {
+  if (d.etat !== "achat_lance" && d.essais >= 20 && Date.parse(d.maj) > Date.now() - 3600000) return; // après 20 échecs : un essai par heure
   const { data: pris } = await db.from("domaines").update({ verrou: new Date().toISOString() }).eq("id", d.id).eq("etat", d.etat).or("verrou.is.null,verrou.lt." + new Date(Date.now() - 120000).toISOString()).select().maybeSingle();
   if (!pris) return;
   try {
-    if (d.etat === "choisi") {
+    if (d.etat === "achat_lance") {
+      // Coupé au milieu de l'achat : on ne recommande jamais tout seul, on fait vérifier
+      if (Date.parse(d.maj) < Date.now() - 900000) await bloque(d, "Achat interrompu : vérifiez chez OVH si la commande est passée.");
+    } else if (d.etat === "choisi") {
       const { data: p } = await db.from("projects").select("abonnement,actif_jusqua,suspendu").eq("id", d.projet).single();
       if (!p?.abonnement || p.suspendu || !(Date.parse(p.actif_jusqua) > Date.now())) return;
       const { data: a } = await db.from("reglages").select("valeur").eq("cle", "achat_domaines").single();
@@ -62,11 +76,11 @@ async function avancer(d: Ligne) {
       try {
         const o = await ovh("POST", c.p + "/checkout", { autoPayWithPreferredPaymentMethod: true, waiveRetractationPeriod: true });
         await maj(d.id, { etat: "commande", commande_ovh: o.orderId });
-      } catch (e) { await maj(d.id, { etat: "a_verifier", note: (e as Error).message }); }
+      } catch (e) { await bloque(d, (e as Error).message); }
     } else if (d.etat === "commande") {
       const st = await ovh("GET", `/me/order/${d.commande_ovh}/status`);
       if (st === "delivered") await maj(d.id, { etat: "livre", note: null });
-      else if (["cancelled", "cancelling", "documentsRequested"].includes(st) || (st === "notPaid" && Date.parse(d.maj) < Date.now() - 3600000)) await maj(d.id, { etat: "a_verifier", note: "Commande OVH : " + st });
+      else if (["cancelled", "cancelling", "documentsRequested"].includes(st) || (st === "notPaid" && Date.parse(d.maj) < Date.now() - 3600000)) await bloque(d, "Commande OVH : " + st);
     } else if (d.etat === "livre") {
       const zone = (await cf("GET", "/zones?name=" + d.domaine))[0] ?? await cf("POST", "/zones", { name: d.domaine, type: "full", account: { id: (await cf("GET", "/accounts"))[0].id } });
       await maj(d.id, { zone_cf: zone.id });
@@ -84,7 +98,7 @@ async function avancer(d: Ligne) {
   } catch (e) {
     const m = (e as Error).message, n = d.essais + 1; console.error(d.domaine, d.etat, m);
     if (m === "INDISPONIBLE") await maj(d.id, { etat: "erreur", note: "Ce nom vient d'être pris. Choisissez-en un autre, sans rien repayer." });
-    else await maj(d.id, { essais: n, note: m, ...(n >= 20 ? { etat: "a_verifier" } : {}) });
+    else { await maj(d.id, { essais: n, note: m }); if (n === 20) await previent(d, m + " (20 essais, Imagine continue une fois par heure)"); }
   } finally { await db.from("domaines").update({ verrou: null }).eq("id", d.id); }
 }
 
@@ -143,7 +157,7 @@ Deno.serve(async (req) => {
       if (!data?.valeur?.jeton || data.valeur.jeton !== b.jeton) return json({ erreur: "Interdit." }, 403);
       if (b.action === "installer") return json(await installer().catch((e) => ({ erreur: e.message })));
       if (b.action === "avancer") {
-        const { data: l1 } = await db.from("domaines").select("*").in("etat", ["commande", "livre", "dns"]).order("maj").limit(5);
+        const { data: l1 } = await db.from("domaines").select("*").in("etat", ["achat_lance", "commande", "livre", "dns"]).order("maj").limit(5);
         const { data: l2 } = await db.from("domaines").select("*,projects!inner(abonnement)").eq("etat", "choisi").not("projects.abonnement", "is", null).order("maj").limit(5);
         const l = [...(l1 ?? []), ...(l2 ?? [])];
         for (const d of l) await avancer(d);

@@ -194,10 +194,10 @@ nav.bar button[aria-current=page] svg{filter:drop-shadow(0 3px 3px var(--ombre))
   <button type="button" data-go="messages"><span class="ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg><span class="bulle hidden" id="bulle"></span></span>Messages</button>
   <button type="button" data-go="compte"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/></svg>Compte</button>
 </nav>
-<script src="cadre.js?v=10"></script>
-<script src="outils.js?v=11"></script>
+<script src="cadre.js?v=11"></script>
+<script src="outils.js?v=12"></script>
 <script src="styles.js?v=1"></script>
-<script src="legal.js?v=1"></script>
+<script src="legal.js?v=2"></script>
 <script>
 const API = "https://ojvtvkfuhqxzgktinoli.supabase.co/functions/v1/creer";
 const API2 = "https://ojvtvkfuhqxzgktinoli.supabase.co/functions/v1/publier";
@@ -320,12 +320,17 @@ async function auth(chemin, corps, jeton) {
   return j;
 }
 const garde = (j) => store.set("imagine_session", { jeton: j.access_token, suite: j.refresh_token, fin: Date.now() + (j.expires_in - 60) * 1000 });
-async function jeton() {
+let enCoursJeton = null; // plusieurs écrans en même temps : un seul renouvellement
+const jeton = () => enCoursJeton ||= lireJeton().finally(() => (enCoursJeton = null));
+async function lireJeton() {
   const s = store.get("imagine_session", null);
   if (!s) return null;
   if (Date.now() < s.fin) return s.jeton;
   try { const j = await auth("token?grant_type=refresh_token", { refresh_token: s.suite }); garde(j); return j.access_token; }
-  catch (e) { if (e.code >= 400 && e.code < 500 && e.code !== 429) store.set("imagine_session", null); return null; }
+  catch (e) {
+    if (e.code >= 400 && e.code < 500 && e.code !== 429) { store.set("imagine_session", null); return null; }
+    throw new TypeError("Connexion impossible"); // réseau coupé : on garde la connexion, la personne réessaiera
+  }
 }
 async function publier(body) {
   const j = await jeton();
@@ -746,6 +751,7 @@ async function ecranApercu(id, msg) {
   ${moi ? `
   <p class="err ${msg ? "" : "hidden"}" id="errbox" role="alert" style="margin:6px 20px 0">${esc(msg || "")}</p>
   <div id="fiche"></div>
+  <div id="mentions"></div>
   <div id="mesimg"></div>
   <section class="card disc" aria-label="Discuter de mes changements"><b>Un changement ? Parlons-en d'abord</b>
     <div class="fil" id="dfil"></div>
@@ -776,7 +782,7 @@ async function ecranApercu(id, msg) {
   blocImages(p);
   disc = discussion(p, moi);
   viser($("#pv"), $("#vise"), p, moi, () => disc);
-  blocEnLigne(p, moi);
+  blocEnLigne(p, moi); blocMentions(p);
   blocEmploye(p, () => disc);
   blocSuppositions(p, moi);
 }
@@ -1230,17 +1236,21 @@ function blocEnLigne(p, moi, info) {
     <div id="aPayer"></div>
     <button class="go" id="valider" type="button">Mettre en ligne</button>
     <p class="lab hidden" id="accepte" style="text-align:center;margin:0">En payant, vous acceptez les <a href="#legal/conditions" style="color:var(--accentText)">conditions de vente</a>. 14 jours pour changer d'avis.</p>
-    <p id="reste2"></p>`;
+    <p id="reste2"></p>
+    <button class="link hidden" id="gerer2" type="button">Gérer ou arrêter mon abonnement</button>
+    ${connecte() ? '<button class="link" id="efface" type="button">Supprimer ce projet</button>' : ""}`;
+    if ($("#efface")) $("#efface").onclick = () => supprimerProjet(p);
+    $("#gerer2").onclick = async () => { $("#gerer2").disabled = true; try { location.href = (await caisse({ action: "gerer", id: p.id })).url; } catch (e) { $("#gerer2").disabled = false; dit(e.message); } };
     if (connecte()) blocDomaine(p);
     let regle = false;
     const pasPaye = (d) => { regle = false; if (!$("#aPayer")) return; $("#aPayer").innerHTML = `<div class="card fort" style="margin:4px 0">${detailPrix(p.kind)}</div>`; $("#accepte").classList.remove("hidden"); $("#valider").textContent = "Mettre en ligne · " + euros(d.abonnement ? TARIF.mois : TARIF.mise_en_ligne); $("#reste2").textContent = d.changements == null ? "" : d.changements > 0 ? `Encore ${d.changements} changement${d.changements > 1 ? "s" : ""} offert${d.changements > 1 ? "s" : ""} avant la mise en ligne.` : "Vos changements offerts sont utilisés."; };
-    if (connecte()) publier({ action: "droits", id: p.id }).then((d) => { if (d.admin || d.paye) { regle = true; if ($("#reste2")) $("#reste2").textContent = d.admin ? "Compte administrateur : mise en ligne gratuite." : "Déjà réglé."; } else pasPaye(d); }).catch(() => {}); else pasPaye({});
+    if (connecte()) publier({ action: "droits", id: p.id }).then((d) => { if (d.abonnement && d.paye && d.statut !== "fin_prevue" && $("#gerer2")) { $("#gerer2").classList.remove("hidden"); dit("Votre site n'est plus en ligne, mais votre abonnement continue."); } if (d.admin || d.paye) { regle = true; if ($("#reste2")) $("#reste2").textContent = d.admin ? "Compte administrateur : mise en ligne gratuite." : "Déjà réglé."; } else pasPaye(d); }).catch(() => {}); else pasPaye({});
     const payer = async (b) => {
       b.disabled = true; b.textContent = "Ouverture du paiement…";
       try { const d = await caisse({ action: "payer", id: p.id }); if (d.url) { location.href = d.url; return; } ecranApercu(p.id); }
       catch (e) { if (e.connexion) return ecranConnexion("p/" + p.id); b.disabled = false; b.textContent = "Mettre en ligne"; dit(e.final ? e.message : "Connexion impossible, réessayez."); }
     };
-    $("#valider").onclick = () => agir($("#valider"), "Mise en ligne…", { action: "publier", slug: enAdresse($("#adr").value) }, (d) => { blocEnLigne({ ...p, slug: d.slug, publie_le: d.publie_le }, moi, `Votre ${mot} est en ligne !`); $("#parcours")?.scrollIntoView({ block: "center", behavior: "smooth" }); }, payer);
+    $("#valider").onclick = () => agir($("#valider"), "Mise en ligne…", { action: "publier", slug: enAdresse($("#adr").value), fuseau: Intl.DateTimeFormat().resolvedOptions().timeZone }, (d) => { blocEnLigne({ ...p, slug: d.slug, publie_le: d.publie_le }, moi, `Votre ${mot} est en ligne !`); $("#parcours")?.scrollIntoView({ block: "center", behavior: "smooth" }); }, payer);
     return;
   }
   let url = lienSite(p.slug); const retard = Date.parse(p.updated_at) > Date.parse(p.publie_le);
@@ -1253,11 +1263,13 @@ function blocEnLigne(p, moi, info) {
     <div id="domaine"></div>
     <div id="modere"></div>
     <button class="link hidden" id="gerer" type="button">Gérer ou arrêter mon abonnement</button>
-    <button class="link" id="retirer" type="button">Retirer mon ${mot} d'internet</button>`;
+    <button class="link" id="retirer" type="button">Retirer mon ${mot} d'internet</button>
+    <button class="link" id="efface" type="button">Supprimer ce projet</button>`;
+  $("#efface").onclick = () => supprimerProjet(p); let abo = false;
   publier({ action: "droits", id: p.id }).then((d) => {
-    if (!$("#gerer")) return;
+    if (!$("#gerer")) return; abo = d.abonnement && d.paye && d.statut !== "fin_prevue";
     if (d.abonnement) { $("#gerer").classList.remove("hidden"); blocDomaine(p, true, (n) => { url = "https://" + n; const a = $(".foot .url") || $("#ligne > .url"); if (a) { a.href = url; a.textContent = n; } }); }
-    if (!d.admin && d.paye === false) { $(".foot .ok").textContent = `Votre ${mot} est en pause : l'abonnement est arrêté.`; const b = document.createElement("button"); b.className = "go"; b.type = "button"; b.textContent = "Remettre en ligne · " + euros(TARIF.mois) + " par mois"; b.onclick = async () => { b.disabled = true; try { const x = await caisse({ action: "payer", id: p.id }); if (x.url) location.href = x.url; else ecranApercu(p.id); } catch (e) { b.disabled = false; dit(e.message); } }; $("#partage").before(b); }
+    if (!d.admin && d.paye === false) { $(".foot .ok").textContent = `Votre ${mot} est en pause : ${d.statut === "past_due" ? "votre dernier paiement n'est pas passé" : "l'abonnement est arrêté"}.`; const b = document.createElement("button"); b.className = "go"; b.type = "button"; b.textContent = "Remettre en ligne · " + euros(TARIF.mois) + " par mois"; b.onclick = async () => { b.disabled = true; try { const x = await caisse({ action: "payer", id: p.id }); if (x.url) location.href = x.url; else ecranApercu(p.id); } catch (e) { b.disabled = false; dit(e.message); } }; $("#partage").before(b); }
   }).catch(() => {});
   $("#gerer").onclick = async () => { $("#gerer").disabled = true; try { location.href = (await caisse({ action: "gerer", id: p.id })).url; } catch (e) { $("#gerer").disabled = false; dit(e.message); } };
   if (/Imagine\.donnees/.test(p.html)) surveiller(p, moi);
@@ -1265,11 +1277,44 @@ function blocEnLigne(p, moi, info) {
   if (retard) $("#maj").onclick = () => agir($("#maj"), "Mise à jour…", { action: "publier" }, (d) => blocEnLigne({ ...p, publie_le: d.publie_le }, moi, `Votre ${mot} est à jour.`));
   let sur = false;
   $("#retirer").onclick = () => {
+    // Retirer le site n'arrête pas le paiement : la personne choisit en le sachant
+    if (abo) {
+      const g = document.createElement("dialog"); g.className = "dconf";
+      g.innerHTML = `<h2>Retirer votre ${mot}</h2><p class="lab">Retirer votre ${mot} d'internet n'arrête pas votre abonnement de ${euros(TARIF.mois)} par mois. Que voulez-vous faire ?</p><div class="dact"><button type="button" class="go" data-c="stop">Arrêter mon abonnement</button><p class="lab" style="margin:0">Votre ${mot} reste en ligne jusqu'à la fin du mois payé, puis se retire tout seul.</p><button type="button" class="pill mid" data-c="retire">Le retirer maintenant, garder l'abonnement</button><button type="button" class="link" data-c="">Annuler</button></div>`;
+      g.onclick = (e) => { const b = e.target.closest("[data-c]"); if (!b) return; g.close(); if (b.dataset.c === "stop") $("#gerer").click(); if (b.dataset.c === "retire") agir($("#retirer"), "Retrait…", { action: "retirer" }, () => blocEnLigne({ ...p, publie_le: null }, moi)); };
+      g.onclose = () => g.remove(); document.body.append(g); g.showModal(); return;
+    }
     if (!sur) { sur = true; $("#retirer").textContent = "Touchez encore pour confirmer"; return; }
     agir($("#retirer"), "Retrait…", { action: "retirer" }, () => blocEnLigne({ ...p, publie_le: null }, moi));
   };
 }
 
+/* Qui édite le site : la loi demande de l'afficher aux visiteurs */
+async function blocMentions(p) {
+  const z = $("#mentions"); if (!z || !connecte()) return;
+  let m; try { m = (await publier({ action: "mentions", id: p.id })).mentions; } catch { return; }
+  if (!z.isConnected) return;
+  const C = [["nom", "Votre nom ou celui de l'entreprise"], ["adresse", "Adresse"], ["contact", "Téléphone ou e-mail"], ["siret", "SIRET, si vous en avez un"]];
+  z.innerHTML = `<details class="card fic"><summary><b>${m ? "✓ Mentions légales remplies" : "⚠️ Vos mentions légales"}</b></summary><p class="lab" style="margin:8px 0">Un site professionnel doit dire qui l'édite. Ce que vous écrivez ici est public : vos visiteurs le voient en touchant « Infos ».</p>${C.map(([k, t]) => `<label>${t}<input class="champ" data-m="${k}" maxlength="200" value="${esc(m?.[k] || "")}"></label>`).join("")}<p class="err hidden" role="alert"></p><button type="button" class="pill mid">Enregistrer</button></details>`;
+  const b = z.querySelector("button"), er = z.querySelector(".err");
+  b.onclick = async () => {
+    b.disabled = true; er.classList.add("hidden");
+    try { await publier({ action: "mentions", id: p.id, valeurs: Object.fromEntries([...z.querySelectorAll("[data-m]")].map((x) => [x.dataset.m, x.value])) }); toast("C'est enregistré, et visible sur votre site."); blocMentions(p); }
+    catch (x) { b.disabled = false; er.textContent = x.final ? x.message : "Connexion impossible, réessayez."; er.classList.remove("hidden"); }
+  };
+}
+/* Effacer un projet pour de bon */
+function supprimerProjet(p) {
+  const g = document.createElement("dialog"); g.className = "dconf";
+  g.innerHTML = `<h2>Supprimer « ${esc(p.title || "ce projet")} »</h2><p class="lab">Le projet, son site, ses messages et ses photos sont effacés. Son abonnement s'arrête tout de suite. C'est définitif.</p><label class="lab" for="spm">Écrivez SUPPRIMER pour confirmer</label><input class="champ" id="spm" autocomplete="off" autocapitalize="characters"><p class="err hidden" role="alert"></p><div class="dact"><button type="button" class="pill mid" data-ok>Supprimer ce projet</button><button type="button" class="link" data-non>Annuler</button></div>`;
+  const er = g.querySelector(".err"), b = g.querySelector("[data-ok]"); g.querySelector("[data-non]").onclick = () => g.close();
+  b.onclick = async () => {
+    b.disabled = true; er.classList.add("hidden");
+    try { await compte({ action: "supprimer_projet", id: p.id, mot: g.querySelector("#spm").value.trim().toUpperCase() }, 60000); store.set("imagine_projets", mine().filter((x) => x.id !== p.id)); if (store.get("imagine_encours", null)?.id === p.id) store.set("imagine_encours", null); g.close(); toast("Le projet est supprimé."); location.hash = "#projets"; }
+    catch (x) { b.disabled = false; er.textContent = x.final ? x.message : "Connexion impossible, réessayez."; er.classList.remove("hidden"); }
+  };
+  g.onclose = () => g.remove(); document.body.append(g); g.showModal();
+}
 /* Nom de domaine en .fr, compris dans la mise en ligne */
 async function nomDomaine(b) {
   const d = await (await fetch(BASE + "domaine", { method: "POST", headers: await entete(), body: JSON.stringify(b) })).json();
