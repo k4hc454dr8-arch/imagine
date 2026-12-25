@@ -37,7 +37,7 @@ Deno.serve(async (req) => {
 
     if (b.action === "lire") {
       const { data: p } = await db.from("projects").select("id,title,slug,publie_le,actif_jusqua,abonnement,abonnement_statut").eq("owner", user.id).not("html", "is", null).order("updated_at", { ascending: false }).limit(50).throwOnError();
-      return json({ ...profil(c), email: user.email, depuis: user.created_at, factures: !!c.stripe_client, sites: (p ?? []).map((x) => ({ id: x.id, titre: x.title || "Mon projet", en_ligne: !!x.publie_le, paye: !!x.actif_jusqua && Date.parse(x.actif_jusqua) > Date.now(), jusqua: x.actif_jusqua, abonne: !!x.abonnement, statut: x.abonnement_statut })) });
+      return json({ ...profil(c), email: user.email, depuis: user.created_at, factures: !!c.stripe_client, sites: (p ?? []).map((x) => ({ id: x.id, titre: x.title || "Mon projet", en_ligne: !!x.publie_le, paye: !!x.actif_jusqua && Date.parse(x.actif_jusqua) > Date.now(), jusqua: x.actif_jusqua && x.abonnement ? new Date(Date.parse(x.actif_jusqua) - 3 * 86400000).toISOString() : x.actif_jusqua /* sans les 3 jours de marge : la vraie date de paiement */, abonne: !!x.abonnement, statut: x.abonnement_statut })) });
     }
     if (b.action === "enregistrer") {
       const n: Record<string, unknown> = {};

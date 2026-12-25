@@ -24,6 +24,8 @@ async function client(req: Request) {
 }
 // deno-lint-ignore no-explicit-any
 type Abo = any;
+// Un numéro créé en mode test n'existe pas en mode réel (et inversement) : null, on repart de zéro
+const existe = async (chemin: string): Promise<Abo> => { try { const o = await stripe(chemin); return o.deleted ? null : o; } catch (e) { if (/^stripe 404 /.test((e as Error).message)) return null; throw e; } };
 // Met le projet à jour d'après l'état réel de l'abonnement chez Stripe (3 jours de marge pour un paiement en retard)
 async function applique(abo: Abo) {
   const id = abo?.metadata?.projet;
@@ -105,11 +107,13 @@ Deno.serve(async (req) => {
       if (p.suspendu) return json({ erreur: "Ce site a été suspendu." }, 403);
       if (!p.html || !p.slug) return json({ erreur: "Choisissez d'abord l'adresse de votre site." }, 400);
       if (p.abonnement) {
-        const a = await stripe("subscriptions/" + p.abonnement);
-        if (["active", "trialing", "past_due"].includes(a.status)) { await applique(a); return json({ deja: true }); }
+        const a = await existe("subscriptions/" + p.abonnement);
+        if (!a) { p.abonnement = null; await db.from("projects").update({ abonnement: null, abonnement_statut: null }).eq("id", p.id).throwOnError(); }
+        else if (["active", "trialing", "past_due"].includes(a.status)) { await applique(a); return json({ deja: true }); }
       }
       const t = await reglage("tarif");
       let sc = c?.stripe_client;
+      if (sc && !(await existe("customers/" + sc))) { await db.from("clients").update({ stripe_client: null }).eq("user_id", user.id).eq("stripe_client", sc).throwOnError(); sc = null; }
       if (!sc) {
         sc = (await stripe("customers", { email: user.email, metadata: { imagine: user.id } })).id;
         await db.from("clients").upsert({ user_id: user.id }, { onConflict: "user_id", ignoreDuplicates: true });
@@ -132,7 +136,7 @@ Deno.serve(async (req) => {
     }
 
     if (b.action === "gerer") {
-      if (!c?.stripe_client) return json({ erreur: "Aucun abonnement." }, 404);
+      if (!c?.stripe_client || !(await existe("customers/" + c.stripe_client))) return json({ erreur: "Aucun abonnement." }, 404);
       let conf = (await reglage("portail_" + mode))?.id;
       if (!conf) {
         conf = (await stripe("billing_portal/configurations", { business_profile: { headline: "Gérer votre abonnement Imagine" }, features: { invoice_history: { enabled: true }, payment_method_update: { enabled: true }, subscription_cancel: { enabled: true, mode: "at_period_end" } } })).id;

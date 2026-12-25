@@ -41,3 +41,18 @@ export function pourClient(quoi: string, site: string, texte: string, lien: stri
     text: `${site} vous a répondu :\n\n${texte}\n\nVoir et répondre : ${lien}`,
   };
 }
+// À l'administration : un visiteur a signalé un site
+export function pourSignalement(site: string, motif: string, lien: string) {
+  return {
+    sujet: `Signalement : ${site}`,
+    html: cadre("Un site a été signalé", `<p>Le site <b>${net(site)}</b> vient d'être signalé par un visiteur :</p>${bulle(motif)}${bouton(lien, "Voir le site")}<p style="font-size:13px;color:#6b5847">Regardez-le vite : un contenu illégal signalé doit être retiré rapidement.</p>`),
+    text: `Site signalé : ${site}\n\n${motif}\n\n${lien}`,
+  };
+}
+export function pourLimite(max: number) {
+  return {
+    sujet: "Imagine : limite d'e-mails atteinte aujourd'hui",
+    html: cadre("Limite d'e-mails atteinte", `<p>Imagine a déjà envoyé ${max} alertes aujourd'hui. Les suivantes ne partent plus jusqu'à demain, pour garder de la place aux codes de connexion.</p><p>Les demandes arrivent toujours dans « Messages ». Il est temps de prendre une offre d'e-mails plus grande.</p>`),
+    text: `Imagine a déjà envoyé ${max} alertes aujourd'hui. Les suivantes attendront demain. Les demandes arrivent toujours dans « Messages ».`,
+  };
+}

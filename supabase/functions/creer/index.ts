@@ -50,6 +50,8 @@ async function autorise(user: string, action: string, projet: string | null, ip:
   return data as { ok?: boolean; journal?: number; erreur?: string; payer?: boolean };
 }
 const rembourse = (j?: number) => j ? db.from("journal").delete().eq("id", j) : null;
+// L'IA a travaillé pour rien : l'essai est rendu à la personne, mais il reste compté contre les abus
+async function rate(p: { travail: { type: string; j?: number } | null }) { if (p.travail?.j) await db.from("journal").update({ action: p.travail.type + "_rate" }).eq("id", p.travail.j); }
 
 const complet = (s: string) => /<html[\s>]/i.test(s) && /<\/html>/i.test(s);
 
@@ -166,12 +168,12 @@ function etape(p: Projet) {
             if (!stop.signal.aborted) console.error("coupure", e);
             arret = stop.signal.aborted ? "temps" : "coupure";
           }
-          await db.from("usage_ia").insert({ project_id: p.id, modele: MODEL, entree, sortie, arret, secondes: Math.round((Date.now() - t0) / 1000) });
+          await db.from("usage_ia").insert({ project_id: p.id, modele: MODEL, entree, sortie: Math.max(sortie, Math.round(tout.length / 3)) /* coupé avant le compte : estimation */, arret, secondes: Math.round((Date.now() - t0) / 1000) });
           const neuf = court && arret === "end_turn" ? retouche(p.html!, tout) : null;
           const texte = court ? neuf ?? "" : colle(debut, tout);
           if (arret === "refusal" || /^\s*REFUS\b/.test(tout)) {
             await db.from("projects").update({ travail: null, partiel: null, status: p.html ? "ready" : "refuse" }).eq("id", p.id);
-            await rembourse(p.travail?.j);
+            await rate(p);
             envoie({ erreur: "Imagine ne peut pas réaliser cette demande. Décrivez-la autrement." });
           } else if (complet(texte)) {
             const html = nettoie(texte);
@@ -185,7 +187,7 @@ function etape(p: Projet) {
             envoie({ suite: true });
           } else if ((p.travail?.etape ?? 1) >= ETAPES_MAX) {
             await db.from("projects").update({ travail: null, partiel: null, status: p.html ? "ready" : "echec" }).eq("id", p.id);
-            await rembourse(p.travail?.j);
+            await rate(p);
             envoie({ erreur: "Ce projet est trop gros pour être créé en une fois. Décrivez une version plus simple, puis ajoutez le reste ensuite." });
           } else {
             await libere({ partiel: texte });
@@ -229,7 +231,7 @@ Deno.serve(async (req) => {
       if (p.travail.debut && Date.now() - p.travail.debut < VERROU) return json({ attente: true });
       if (p.travail.etape >= ETAPES_MAX) {
         await db.from("projects").update({ travail: null, partiel: null, status: p.html ? "ready" : "echec" }).eq("id", p.id);
-        await rembourse(p.travail.j);
+        await rate(p as Projet);
         return json({ erreur: "La création n'a pas abouti, réessayez." }, 409);
       }
       // Prend la main, une seule étape à la fois

@@ -452,7 +452,7 @@ function ecranCreer(msg) {
   </div>
   <details class="card emp offreemp" style="margin-top:18px"><summary><span class="ebadge" aria-hidden="true">🙋</span><span><b>Un employé, si vous voulez</b><small>Les autres créent votre site. Imagine s'en occupe.</small></span></summary><ul class="avant" style="margin:0">${EMPLOYE_FAIT}</ul><p class="lab" style="margin:0">Il est proposé avec votre site. Vous le gardez ou le retirez d'un doigt.</p></details>
   <div class="prix"><p class="t">Tarif simple</p>
-    <div class="deux"><div class="card"><b>Offert</b><span>Une création complète, site ou app, avec son aperçu, et tous les changements que vous voulez.</span></div>
+    <div class="deux"><div class="card"><b>Offert</b><span>Une création complète, site ou app, avec son aperçu, et de quoi la changer plusieurs dizaines de fois.</span></div>
     <div class="card fort"><b>${euros(TARIF.mise_en_ligne)}</b><span>Votre projet en ligne avec son nom de domaine en .fr, messages reçus, changements à volonté. Puis ${euros(TARIF.mois)} par mois, après ${TARIF.jours_inclus} jours inclus. Arrêt quand vous voulez.</span></div></div></div>${liensLegal()}`;
   if (connecte()) publier({ action: "droits" }).then((d) => { const o = $("#offre"); if (!o) return; if (d.admin) { const c = $("#clip"); c.classList.remove("hidden"); c.onclick = () => (location.hash = "#clip"); } o.textContent = d.admin ? "Compte administrateur : créations illimitées" : d.creations > 0 ? `${d.creations} création${d.creations > 1 ? "s" : ""} disponible${d.creations > 1 ? "s" : ""}` : d.sites ? "Créations du mois utilisées" : "Création offerte utilisée"; }).catch(() => {});
   if (cours) $("#cours").onclick = () => ecranConstruction(cours.idee, cours.modif, cours);
@@ -1018,10 +1018,17 @@ function discussion(p, moi) {
   $("#mic").onclick = () => dicter($("#mic"), inp, (t) => { etat.textContent = t; etat.classList.toggle("hidden", !t); });
   if (Date.parse(p.updated_at) && store.get("imagine_modifs", {})[p.id]) $("#annuler").classList.remove("hidden");
   $("#annuler").onclick = async () => {
-    const b = $("#annuler"); if (!b.dataset.sur) { b.dataset.sur = 1; b.textContent = "Touchez encore pour confirmer"; return; }
-    b.disabled = true; const d = await appelIA({ action: "annuler", ...ref }, 20000).catch(() => ({ erreur: "Connexion coupée. Réessayez." }));
-    if (d.erreur) { toast(d.erreur); b.disabled = false; b.dataset.sur = ""; b.textContent = "Revenir à la version d'avant"; return; }
-    toast("Version précédente remise. Touchez à nouveau pour revenir en arrière."); ecranApercu(p.id);
+    const b = $("#annuler"); b.disabled = true; const l = await appelIA({ action: "versions", ...ref }, 20000).catch(() => ({ erreur: "Connexion coupée. Réessayez." })); b.disabled = false;
+    if (l.erreur) return toast(l.erreur); if (!l.versions.length) return toast("Il n'y a pas de version précédente.");
+    const g = document.createElement("dialog"), quand = (t) => new Date(t).toLocaleString("fr-FR", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }); g.className = "dconf";
+    g.innerHTML = `<h2>Revenir en arrière</h2><p class="lab">Choisissez le site tel qu'il était juste avant ce moment. La version actuelle est gardée aussi.</p><div class="dact" style="max-height:50vh;overflow-y:auto">${l.versions.map((x, i) => `<button type="button" class="pill mid" data-v="${x.id}">${i ? "" : "Dernier changement · "}${quand(x.created_at)}</button>`).join("")}</div><button type="button" class="link" data-v="">Annuler</button>`;
+    g.onclick = async (e) => {
+      const x = e.target.closest("[data-v]"); if (!x) return; if (!x.dataset.v) return g.close();
+      if (!x.dataset.sur) { x.dataset.sur = 1; x.textContent = "Touchez encore pour confirmer"; return; }
+      x.disabled = true; const d = await appelIA({ action: "annuler", version: +x.dataset.v, ...ref }, 20000).catch(() => ({ erreur: "Connexion coupée. Réessayez." }));
+      g.close(); if (d.erreur) return toast(d.erreur); toast("Version remise."); ecranApercu(p.id);
+    };
+    g.onclose = () => g.remove(); document.body.append(g); g.showModal();
   };
   dessine();
   return { dire };
@@ -1090,13 +1097,13 @@ async function ecranMessages() {
     return { ch, nom: v(/^(pr[ée]nom|nom)/i), date: v(/date|jour/i), heure: v(/heure|moment|cr[ée]neau/i), mail: ch.map(([, x]) => x).find((x) => /^\S+@\S+\.\S+$/.test(x)), tel: ch.filter(([k]) => /t[ée]l|portable|mobile|num[ée]ro/i.test(k)).map(([, x]) => x).find((x) => /^\+?[\d .()-]{8,20}$/.test(x)) };
   };
   // Total envoyé par le téléphone du client, comparé par le serveur aux prix du site
-  const totalVu = (m) => { const c = m.controle, e = (n) => euros(Math.round(n * 100)); return !c ? "" : c.etat === "bas" ? `<p class="gere avous" role="alert">⚠️ <b>Total trop bas.</b> Le client a envoyé ${e(c.recu)}, vos prix donnent ${e(c.attendu)}. Vérifiez avant de confirmer.</p>` : c.etat === "haut" ? `<p class="gere">ℹ️ Vos prix donnent ${e(c.attendu)}, le client a envoyé ${e(c.recu)}. Livraison ou supplément ?</p>` : c.etat === "ok" ? `<p class="note" style="margin:8px 0 0">✓ Total vérifié avec vos prix</p>` : `<p class="note" style="margin:8px 0 0">Total calculé sur le téléphone du client : vérifiez-le avant de confirmer.</p>`; };
+  const totalVu = (m) => { const c = m.controle, e = (n) => euros(Math.round(n * 100)); return !c ? "" : c.etat === "bas" ? `<p class="gere avous" role="alert">⚠️ <b>Total trop bas.</b> Le client a envoyé ${e(c.recu)}, vos prix donnent ${e(c.attendu)}. Vérifiez avant de confirmer.</p>` : c.etat === "absent" ? `<p class="gere avous" role="alert">⚠️ <b>Pas de total.</b> La commande est arrivée sans total${c.attendu ? `, vos prix donnent ${e(c.attendu)}` : ""}. Vérifiez avant de confirmer.</p>` : c.etat === "suspect" ? `<p class="gere avous" role="alert">⚠️ ${esc(c.note || "Vérifiez avant de confirmer.")}</p>` : c.etat === "haut" ? `<p class="gere">ℹ️ Vos prix donnent ${e(c.attendu)}, le client a envoyé ${e(c.recu)}. Livraison ou supplément ?</p>` : c.etat === "ok" ? `<p class="note" style="margin:8px 0 0">✓ Total vérifié avec vos prix</p>` : `<p class="note" style="margin:8px 0 0">Total calculé sur le téléphone du client : vérifiez-le avant de confirmer.</p>`; };
   const carte = (m) => {
     if (m.supprime_le) return `<article class="msg jete" data-id="${m.id}"><p style="margin:0"><b>${TYPES[m.type] || "Message"}</b> de ${esc(infos(m).nom || court(m))} dans la corbeille.</p><div class="act"><button type="button" data-remettre>Remettre</button></div></article>`;
     const { ch, mail, tel } = infos(m);
     return `<article class="msg ${m.lu ? "" : "neuf"}" data-id="${m.id}"><header><span><b>${TYPES[m.type] || "Message"}</b>${m.confirme_le ? ' <em class="ok1">✓ Confirmée</em>' : ""}${m.etape ? ` <em class="ok1">${m.etape === "prete" ? "🎁 Prête" : "✓ Terminée"}</em>` : ""}<br>${esc(m.site)}</span><time>${new Date(m.created_at).toLocaleString("fr-FR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</time></header>
-    <dl>${ch.map(([k, x]) => `<div><dt>${esc(k)}</dt><dd>${esc(x)}</dd></div>`).join("")}</dl>${totalVu(m)}${m.gere_decision && m.gere_decision !== "rien" ? `<p class="gere ${m.gere_decision === "laisser" ? "avous" : ""}">🙋 <b>${m.gere_decision === "laisser" ? "Votre employé vous la laisse." : "Votre employé s'en est occupé."}</b> ${esc(m.gere_note || "")}</p>` : ""}${fil(m)}
-    <div class="act">${aConfirmer(m) && !m.confirme_le ? `<button type="button" class="conf" data-conf>✓ Confirmer la ${m.type === "commande" ? "commande" : "réservation"}</button>` : ""}${aConfirmer(m) && m.confirme_le && m.etape !== "terminee" ? `<button type="button" data-etape="${m.type === "commande" && !m.etape ? "prete" : "terminee"}">${m.type === "commande" && !m.etape ? "🎁 C'est prêt" : m.type === "commande" ? "✓ Remise au client" : "✓ Terminée"}</button>` : ""}${tel ? `<a href="tel:${esc(tel.replace(/[^\d+]/g, ""))}">Appeler</a>` : ""}${mail ? `<a href="mailto:${esc(mail)}">Répondre</a>` : ""}<button type="button" data-sup>Supprimer</button></div></article>`;
+    <dl>${ch.map(([k, x]) => `<div><dt>${esc(k)}</dt><dd>${esc(x)}</dd></div>`).join("")}</dl>${totalVu(m)}${m.gere_decision && m.gere_decision !== "rien" ? `<p class="gere ${m.gere_decision === "laisser" ? "avous" : ""}">🙋 <b>${m.gere_decision === "laisser" ? "Votre employé vous la laisse." : "Votre employé s'en est occupé."}</b> ${esc(m.gere_note || "")}</p>` : ""}${m.heure_libre ? '<p class="gere avous">🕒 <b>Rendez-vous annulé.</b> Vous l\'aviez mis à la corbeille : son heure est libre pour un autre client.</p>' : ""}${fil(m)}
+    <div class="act">${m.heure_libre ? '<button type="button" class="conf" data-remettre>Reprendre cette heure</button>' : aConfirmer(m) && !m.confirme_le ? `<button type="button" class="conf" data-conf>✓ Confirmer la ${m.type === "commande" ? "commande" : "réservation"}</button>` : ""}${aConfirmer(m) && m.confirme_le && m.etape !== "terminee" ? `<button type="button" data-etape="${m.type === "commande" && !m.etape ? "prete" : "terminee"}">${m.type === "commande" && !m.etape ? "🎁 C'est prêt" : m.type === "commande" ? "✓ Remise au client" : "✓ Terminée"}</button>` : ""}${tel ? `<a href="tel:${esc(tel.replace(/[^\d+]/g, ""))}">Appeler</a>` : ""}${mail ? `<a href="mailto:${esc(mail)}">Répondre</a>` : ""}<button type="button" data-sup>Supprimer</button></div></article>`;
   };
   const brouillons = {};
   const fil = (m) => `<div class="fil2">${(m.echanges || []).map((x) => `<div class="bul ${x.de === "patron" ? "moi" : "ia"}">${esc(x.texte)}${x.auto ? '<small class="parlui">par votre employé</small>' : ""}</div>`).join("")}</div><form class="ecrire" data-ecrire><textarea class="champ" rows="1" maxlength="1000" placeholder="Écrire à ${esc(infos(m).nom || "votre client")}" aria-label="Écrire au client">${esc(brouillons[m.id] || "")}</textarea><button class="go" aria-label="Envoyer">${IC.send}</button></form>`;
@@ -1109,6 +1116,11 @@ async function ecranMessages() {
     $("#mvide")?.classList.toggle("hidden", !!la.length); if (!la.length) vide();
     $("#mliste").innerHTML = la.map(carte).join("") + (j.length ? `<button type="button" class="link" id="corb">${corbeille ? "Fermer la corbeille" : `Corbeille (${j.length})`}</button>${corbeille ? `<p class="lab" style="margin:0">Effacés pour de bon au bout de 7 jours.</p>${j.map(carte).join("")}` : ""}` : "");
     if (foc) { const t = $(`.msg[data-id="${foc}"] textarea`); if (t) { t.focus({ preventScroll: true }); t.setSelectionRange(t.value.length, t.value.length); } }
+    if (d.suite) { const b = document.createElement("button"); b.type = "button"; b.className = "pill mid"; b.textContent = "Voir les demandes plus anciennes"; $("#mliste").append(b); b.onclick = async () => {
+      b.disabled = true; b.textContent = "Chargement…";
+      try { const n = await publier({ action: "messages", avant: d.messages.at(-1).id, projets: mesRefs() }); if (v !== tour) return; const vus = new Set(d.messages.map((m) => m.id)); d.messages.push(...n.messages.filter((m) => !vus.has(m.id))); d.suite = n.suite; d.plus = true; dessine(); }
+      catch { b.disabled = false; b.textContent = "Voir les demandes plus anciennes"; toast("Connexion impossible, réessayez."); }
+    }; }
     if ($("#corb")) $("#corb").onclick = () => { corbeille = !corbeille; dessine(); };
   };
   const confirmer = (m) => {
@@ -1136,7 +1148,7 @@ async function ecranMessages() {
   const relance = setInterval(async () => {
     if (v !== tour || !$("#mliste")) return clearInterval(relance);
     if (document.hidden || $("dialog[open]")) return;
-    try { const n = await publier({ action: "messages", projets: mesRefs() }); if (v !== tour) return; const s = (z) => JSON.stringify(z.map((m) => [m.id, m.confirme_le, m.etape, m.gere_note, m.supprime_le, (m.echanges || []).length])); if (s(n.messages) !== s(d.messages)) { const f = new Set(d.messages.filter((m) => m.frais && m.supprime_le).map((m) => m.id)); n.messages.forEach((m) => { if (f.has(m.id) && m.supprime_le) m.frais = true; }); d.messages = n.messages; dessine(); } if (n.non_lus) lus(); } catch {}
+    try { const n = await publier({ action: "messages", projets: mesRefs() }); if (v !== tour) return; if (d.plus && n.messages.length) { const bas = n.messages.at(-1).id; n.messages.push(...d.messages.filter((m) => m.id < bas)); } const s = (z) => JSON.stringify(z.map((m) => [m.id, m.confirme_le, m.etape, m.gere_note, m.supprime_le, m.heure_libre, (m.echanges || []).length])); if (s(n.messages) !== s(d.messages)) { const f = new Set(d.messages.filter((m) => m.frais && m.supprime_le).map((m) => m.id)); n.messages.forEach((m) => { if (f.has(m.id) && m.supprime_le) m.frais = true; }); d.messages = n.messages; if (!d.plus) d.suite = n.suite; dessine(); } if (n.non_lus) lus(); } catch {}
   }, 15000);
   $("#mliste").onclick = async (e) => {
     const b = e.target.closest("[data-sup],[data-remettre],[data-conf],[data-etape]"); if (!b) return;
@@ -1149,7 +1161,7 @@ async function ecranMessages() {
       return dessine();
     }
     const jette = "sup" in b.dataset; b.disabled = true;
-    try { await publier({ action: jette ? "supprimer_message" : "restaurer_message", message: m.id, projets: mesRefs() }); m.supprime_le = jette ? new Date().toISOString() : null; m.frais = jette; dessine(); }
+    try { const r = await publier({ action: jette ? "supprimer_message" : "restaurer_message", message: m.id, projets: mesRefs() }); m.supprime_le = jette ? new Date().toISOString() : null; m.frais = jette; if (!jette) { m.heure_libre = !!r.pris; if (r.pris) toast("Cette heure a été prise par un autre client. Proposez-en une autre."); } dessine(); }
     catch { b.disabled = false; toast("Connexion impossible, réessayez."); }
   };
   if (d.non_lus) lus();
@@ -1481,7 +1493,7 @@ async function ecranReglages(page) {
     const lance = () => agit(null, charge).then((d) => {
       if (v !== tour) return; if (!d) { $("#abo").innerHTML = '<button type="button" class="link">Réessayer</button>'; $("#abo button").onclick = lance; return; }
       const jour = (x) => new Date(x).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" }), paye = d.sites.find((x) => x.abonne);
-      $("#abo").outerHTML = (d.sites.length ? `<div class="card regs">${d.sites.map((x) => `<a class="reg" href="#p/${esc(x.id)}"><span class="rt"><b>${esc(x.titre)}</b><small>${x.paye ? (x.en_ligne ? "En ligne" : "Payé, pas encore en ligne") + ", jusqu'au " + jour(x.jusqua) : x.abonne ? "Abonnement arrêté" : "Pas d'abonnement"}</small></span><i aria-hidden="true"></i></a>`).join("")}</div>` : '<p class="note">Vous n\'avez pas encore de projet.</p>')
+      $("#abo").outerHTML = (d.sites.length ? `<div class="card regs">${d.sites.map((x) => `<a class="reg" href="#p/${esc(x.id)}"><span class="rt"><b>${esc(x.titre)}</b><small>${x.paye ? (x.en_ligne ? "En ligne" : "Payé, pas encore en ligne") + (!x.abonne ? "" : x.statut === "fin_prevue" ? ", s'arrête le " + jour(x.jusqua) : x.statut === "past_due" ? ", paiement à régulariser" : ", prochain paiement le " + jour(x.jusqua)) : x.abonne ? "Abonnement arrêté" : "Pas d'abonnement"}</small></span><i aria-hidden="true"></i></a>`).join("")}</div>` : '<p class="note">Vous n\'avez pas encore de projet.</p>')
         + (paye && d.factures ? `<div class="card"><b>Paiements et factures</b><p class="lab" style="margin:0">Voir vos factures, changer de carte. La page est tenue par Stripe, qui garde votre carte : Imagine ne la voit jamais.</p>${ERR}<button type="button" class="pill mid" id="stri">Ouvrir mes factures</button><button type="button" class="pill mid" id="resi">Résilier mon abonnement</button><p class="lab" style="margin:0">Sans frais. Votre site reste en ligne jusqu'à la fin du mois payé.</p><button type="button" class="pill mid" id="retr">Me rétracter</button><p class="lab" style="margin:0">Dans les 14 jours après l'achat, vous êtes remboursé.</p></div>` : '<p class="note">Vos factures apparaîtront ici dès votre premier paiement.</p>');
       for (const b of [$("#stri"), $("#resi")]) if (b) b.onclick = () => agit(b, async () => { location.href = (await caisse({ action: "gerer", id: paye.id })).url; });
       if ($("#retr")) $("#retr").onclick = () => { aEcrire = `Je vous notifie ma rétractation du contrat Imagine.\nProjet : ${d.sites.filter((x) => x.abonne).map((x) => x.titre).join(", ")}\nNom : ${d.nom || ""}\nE-mail : ${d.email}`; location.hash = "#compte/aide"; };

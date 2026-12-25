@@ -6,7 +6,8 @@ export const ici = (d = new Date()) => new Intl.DateTimeFormat("sv-SE", { timeZo
 export type Creneau = { avec: string; debut: string; duree: number };
 export function lisCreneau(c: { avec?: unknown; debut?: unknown; duree?: unknown }): Creneau | string {
   const debut = String(c?.debut ?? "").slice(0, 16), duree = Math.round(Number(c?.duree));
-  if (!vraie(debut) || !(duree >= 5 && duree <= 1440)) return "La date ou l'heure n'est pas valable.";
+  if (!vraie(debut) || !(duree >= 5 && duree <= 720)) return "La date ou l'heure n'est pas valable.";
+  if (debut.slice(11) < "05:00") return "Cette heure n'est pas possible. Choisissez-en une autre.";
   if (debut < ici()) return "Ce créneau est déjà passé. Choisissez-en un autre.";
   if (debut > ici(new Date(Date.now() + 400 * 86400000))) return "Cette date est trop lointaine.";
   return { avec: qui(c.avec), debut, duree };

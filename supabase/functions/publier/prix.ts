@@ -1,5 +1,5 @@
 // Le total d'une commande est calculé sur le téléphone du client : on le refait ici avec les prix de la fiche du site.
-export type Controle = { etat: "ok" | "bas" | "haut" | "inconnu"; recu: number; attendu?: number };
+export type Controle = { etat: "ok" | "bas" | "haut" | "inconnu" | "absent" | "suspect"; recu: number; attendu?: number; note?: string };
 const simple = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[’`]/g, "'").replace(/\s+/g, " ").trim();
 const NOMBRE = "(\\d{1,3}(?:[ \\u00a0\\u202f]\\d{3})+|\\d+)(?:[.,](\\d{1,2}))?";
 const nombre = (m: RegExpMatchArray | null) => m ? Number(m[1].replace(/\D/g, "") + "." + (m[2] ?? "0")) : null;
@@ -21,8 +21,9 @@ export function controle(type: string, champs: Record<string, string>, html: str
   if (type !== "commande" && type !== "reservation") return null;
   const l = Object.entries(champs), sommes = (r: RegExp) => l.filter(([k]) => r.test(simple(k))).map(([, v]) => montant(v)).filter((x) => x !== null) as number[];
   let t = sommes(/^(total|montant|prix total|somme)/); if (!t.length) t = sommes(/^(prix|tarif)/);
-  if (!t.length) return null; // « à confirmer » : c'est le commerçant qui donne le prix
-  const recu = Math.min(...t), liste = tarifs(html);
+  const liste = tarifs(html);
+  if (!t.length && (type !== "commande" || !liste.length)) return null; // « à confirmer » : c'est le commerçant qui donne le prix
+  const recu = t.length ? Math.min(...t) : 0;
   const lignes = l.filter(([k]) => /^(articles?|produits?|commande|panier|prestations?|services?|choix)/.test(simple(k))).flatMap(([, v]) => v.split(/\n|;|, (?=\d+ ?[x×])/)).map((x) => x.trim()).filter(Boolean);
   let somme = 0, connues = 0;
   for (const x of lignes) {
@@ -31,9 +32,11 @@ export function controle(type: string, champs: Record<string, string>, html: str
     if (p) { somme += p.prix * Number((q ?? fin)?.[1] ?? 1); connues++; }
   }
   somme = rond(somme);
+  // Une commande sans total alors que le site a des prix : le commerçant est prévenu
+  if (!t.length) return { etat: "absent", recu, ...(connues && connues === lignes.length ? { attendu: somme } : {}) };
   if (connues && recu < somme - 0.005) return { etat: "bas", recu, attendu: somme };
   if (!connues || connues < lignes.length) return { etat: "inconnu", recu };
   return { etat: recu > somme + 0.005 ? "haut" : "ok", recu, attendu: somme };
 }
 const eur = (n: number) => n.toFixed(2).replace(".", ",") + " €";
-export const alerte = (c: Controle | null) => c?.etat === "bas" ? `Total trop bas : le client a envoyé ${eur(c.recu)}, vos prix donnent ${eur(c.attendu!)}. Vérifiez avant de confirmer.` : "";
+export const alerte = (c: Controle | null) => c?.etat === "bas" ? `Total trop bas : le client a envoyé ${eur(c.recu)}, vos prix donnent ${eur(c.attendu!)}. Vérifiez avant de confirmer.` : c?.etat === "absent" ? `Commande reçue sans total.${c.attendu ? ` Vos prix donnent ${eur(c.attendu)}.` : ""} Vérifiez avant de confirmer.` : c?.note ?? "";

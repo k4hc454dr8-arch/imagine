@@ -208,8 +208,15 @@ Deno.serve(async (req) => {
     }
 
     // Revenir à la version d'avant le dernier changement (et inversement)
+    if (b.action === "versions") {
+      const p = await projet(b, user.id);
+      if (!p) return json({ erreur: "Projet introuvable." }, 404);
+      const { data } = await db.from("versions_site").select("id,created_at").eq("projet", p.id).order("id", { ascending: false }).limit(15).throwOnError();
+      return json({ versions: data ?? [] });
+    }
     if (b.action === "annuler") {
       const p = await projet(b, user.id);
+      if (p && b.version) { const { data: v } = await db.from("versions_site").select("html").eq("id", Number(b.version) || 0).eq("projet", p.id).maybeSingle(); if (!v) return json({ erreur: "Cette version n'est plus gardée." }, 404); p.html_avant = v.html; }
       if (!p?.html_avant) return json({ erreur: "Il n'y a pas de version précédente." }, 409);
       if (p.travail) return json({ erreur: "Un changement est en cours." }, 409);
       const { error } = await db.from("projects").update({ html: p.html_avant, html_avant: p.html, versions: (p.versions ?? 1) + 1, updated_at: new Date().toISOString() }).eq("id", p.id);
