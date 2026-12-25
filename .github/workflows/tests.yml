@@ -1,0 +1,19 @@
+name: Tests d'Imagine
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - run: pip install --break-system-packages playwright && python3 -m playwright install --with-deps chromium
+      - run: sudo systemctl stop postgresql || true
+      - run: tests/lancer.sh

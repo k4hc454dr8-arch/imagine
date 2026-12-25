@@ -1,0 +1,94 @@
+"""Un test par erreur d'écran. Un vrai navigateur ouvre Imagine avec un faux serveur : rien de réel n'est touché."""
+import functools, http.server, json, os, sys, threading
+from playwright.sync_api import sync_playwright
+RACINE = os.environ.get('SOURCE') or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+class Muet(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *a): pass
+srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(Muet, directory=RACINE)); threading.Thread(target=srv.serve_forever, daemon=True).start()
+B, PID = f'http://127.0.0.1:{srv.server_port}/', '11111111-1111-1111-1111-111111111111'
+SITE = '<!doctype html><html><head><title>Test</title></head><body><button id="b">go</button><script>b.onclick=()=>window.Imagine.envoyer("commande",{Nom:"Jo",Total:"10 €"}).catch(()=>{})</script></body></html>'
+PLEIN = '<!doctype html><html><head></head><body><script>setTimeout(()=>localStorage.setItem("x","a".repeat(1600000)),300);setTimeout(()=>localStorage.setItem("x","ok"),2500)</script></body></html>'
+T = []
+def test(nom): return lambda f: T.append((nom, f))
+class Etat:
+    def __init__(s): s.appels, s.cles, s.en_ligne, s.coupe, s.mentions = [], [], True, 0, None
+def faux(S):
+    def route(r):
+        q = r.request
+        if '127.0.0.1' in q.url: return r.continue_()
+        if 'supabase.co' not in q.url: return r.abort()
+        H = {'access-control-allow-origin': '*', 'access-control-allow-headers': '*'}
+        if q.method == 'OPTIONS': return r.fulfill(status=200, headers=H)
+        b, f = (q.post_data_json or {}) if q.post_data else {}, q.url.split('?')[0].split('/')[-1]; a = b.get('action'); S.appels.append((f, a or b.get('op'), b))
+        def j(x): r.fulfill(status=200, headers={**H, 'content-type': 'application/json'}, body=json.dumps(x))
+        if 'auth/v1' in q.url: return r.abort()
+        if a == 'message':
+            S.cles.append(b.get('cle'))
+            if S.coupe: S.coupe -= 1; return r.abort()
+            return j({'ok': True, 'suivi': PID})
+        if a == 'site': return j({'ailleurs': 'neuf'} if b['slug'] == 'vieux' else {'html': PLEIN if b['slug'] == 'plein' else SITE, 'titre': 'Test', 'vie': {'annonces': [], 'ruptures': []}, 'mentions': {'nom': 'Jo Pâtisserie', 'contact': 'jo@ex.fr'}})
+        if a == 'retirer': S.en_ligne = False; return j({'ok': True})
+        if a == 'mentions': S.mentions = b.get('valeurs') or S.mentions; return j({'mentions': S.mentions})
+        if a == 'messages' and not b.get('compte'):
+            h = b.get('avant') or 151
+            l = [{'id': i, 'project_id': PID, 'type': 'reservation', 'champs': {'Nom': f'Client {i}'}, 'lu': True, 'created_at': '2026-12-24T10:00:00Z', 'site': 'Test', 'slug': 'test', 'echanges': [], 'heure_libre': i == 150} for i in range(h - 1, max(h - 101, 0), -1)]
+            return j({'non_lus': 0, 'messages': l, 'suite': len(l) == 100})
+        return j({'suivi': {'demandes': []}, 'messages': {'non_lus': 0}, 'voir': {'id': PID, 'title': 'Test', 'kind': 'site', 'slug': 'test', 'html': SITE, 'status': 'ready', 'updated_at': '2026-12-23T10:00:00Z', 'publie_le': '2026-12-23T10:00:01Z' if S.en_ligne else None},
+            'droits': {'connecte': True, 'admin': False, 'paye': True, 'abonnement': True, 'statut': 'active', 'sites': 1, 'creations': 3}, 'photos': {'photos': []}, 'etat': {'domaine': None, 'vie': [], 'recues': 0, 'attendent': 0, 'actif': None, 'seul': False, 'regles': '', 'gerees': []},
+            'versions': {'versions': [{'id': 3, 'created_at': '2026-12-24T10:00:00Z'}, {'id': 2, 'created_at': '2026-12-23T10:00:00Z'}]},
+            'lire': {'nom': '', 'telephone': '', 'photo': '', 'avertir': True, 'email': 'a@b.fr', 'factures': True, 'sites': [{'id': PID, 'titre': 'Test', 'en_ligne': True, 'paye': True, 'jusqua': '2027-01-22T10:00:00Z', 'abonne': True, 'statut': 'active'}]}}.get(a, {'ok': True}))
+    return route
+def connecte(p, fin='Date.now()+9e6'):
+    p.goto(B + 'index.html'); p.evaluate("id=>{localStorage.clear();localStorage.setItem('imagine_session',JSON.stringify({jeton:'j',suite:'s',fin:%s}));localStorage.setItem('imagine_projets',JSON.stringify([{id,token:'t',title:'Test',kind:'site'}]));localStorage.setItem('imagine_modifs',JSON.stringify({[id]:1}))}" % fin, PID)
+def ouvre(p, page): connecte(p); p.goto(B + 'index.html?x#' + page)
+def fait(S, a): return any(x[1] == a for x in S.appels)
+
+@test('A1 · Écran Messages : un bouton pour les demandes plus anciennes')
+def _(p, S):
+    ouvre(p, 'messages'); p.wait_for_selector('.msg'); p.get_by_text('Voir les demandes plus anciennes').click(); p.wait_for_function("document.querySelectorAll('.msg').length===150")
+@test('A2 · Écran Messages : « Rendez-vous annulé », avec de quoi reprendre l\'heure')
+def _(p, S):
+    ouvre(p, 'messages'); p.get_by_text('Rendez-vous annulé').wait_for(); p.get_by_text('Reprendre cette heure').click(); p.wait_for_timeout(300); assert fait(S, 'restaurer_message'), "le bouton n'envoie rien"
+@test('A10 · Écran Abonnements : la date du prochain paiement')
+def _(p, S): ouvre(p, 'compte/abonnements'); p.get_by_text('prochain paiement le 22 janvier 2027').wait_for()
+@test('A11 · Écran du projet : on choisit la version à remettre')
+def _(p, S):
+    ouvre(p, 'p/' + PID); p.locator('#annuler').click(); p.locator('[data-v="2"]').click(); p.locator('[data-v="2"]').click(); p.wait_for_timeout(300)
+    assert any(x[1] == 'annuler' and x[2].get('version') == 2 for x in S.appels), "la version choisie n'est pas demandée"
+@test('B1 · Retirer son site : on apprend que les 5 € continuent')
+def _(p, S):
+    ouvre(p, 'p/' + PID); p.locator('#retirer').wait_for(); p.wait_for_timeout(800); p.locator('#retirer').click(); p.get_by_text("n'arrête pas votre abonnement").wait_for(); assert not fait(S, 'retirer'), 'retiré sans prévenir'
+    p.locator('[data-c=retire]').click(); p.locator('#gerer2:visible').wait_for()
+@test('B2 · App pleine : un bandeau rouge, jamais une perte en silence')
+def _(p, S): p.goto(B + 's/?plein'); p.locator('.pleine').wait_for(); p.locator('.pleine').wait_for(state='detached')
+@test('B3 · Réessayer après une coupure garde la même clé de commande')
+def _(p, S):
+    p.goto(B + 's/?test'); S.coupe = 1; b = p.frame_locator('#f').locator('#b')
+    for _ in 1, 2: b.click(); p.wait_for_timeout(500)
+    assert len(S.cles) == 2 and S.cles[0] and S.cles[0] == S.cles[1], S.cles
+@test('B10 · Ancienne adresse : on arrive sur la nouvelle avec ses commandes')
+def _(p, S):
+    p.goto(B + 'README.md'); p.evaluate("localStorage.setItem('imagine_suivi_vieux','[\"a\"]')"); p.goto(B + 's/?vieux'); p.wait_for_url('**/s/?neuf'); assert p.evaluate("localStorage.getItem('imagine_suivi_neuf')") == '["a"]', 'commandes perdues'
+@test('B12 · Réseau coupé : on reste connecté')
+def _(p, S):
+    connecte(p, '0'); p.wait_for_timeout(300); p.evaluate("publier({action:'droits'}).catch(()=>{})"); assert p.evaluate("!!JSON.parse(localStorage.getItem('imagine_session'))"), 'déconnecté'
+    assert p.evaluate("publier({action:'droits'}).then(()=>'passe',e=>e.message)") == 'Connexion impossible', 'la demande part sans connexion : le serveur répondrait « reconnectez-vous »'
+@test('B13 · Supprimer un projet, et son compte de visiteur')
+def _(p, S):
+    ouvre(p, 'p/' + PID); p.locator('#efface').click(); p.fill('#spm', 'supprimer'); p.locator('[data-ok]').click(); p.wait_for_timeout(500); assert fait(S, 'supprimer_projet'), 'projet non supprimé'
+    p.evaluate("localStorage.setItem('imagine_visiteur_test','\"jeton\"')"); p.on('dialog', lambda d: d.accept()); p.goto(B + 's/?test'); p.locator('#sig').click(); p.locator('#supc').click(); p.wait_for_timeout(500); assert fait(S, 'supprimer_compte'), 'compte visiteur non supprimé'
+@test('B14 · Mentions légales : le commerçant les remplit, le visiteur les lit')
+def _(p, S):
+    ouvre(p, 'p/' + PID); p.locator('#mentions summary').click(); p.fill('[data-m=nom]', 'Jo'); p.fill('[data-m=contact]', 'jo@ex.fr'); p.locator('#mentions button').click(); p.wait_for_timeout(300); assert S.mentions and S.mentions['nom'] == 'Jo', 'non enregistrées'
+    p.goto(B + 's/?test'); p.locator('#sig').click(); p.get_by_text('Jo Pâtisserie').wait_for()
+
+rates = 0
+with sync_playwright() as pw:
+    nav = pw.chromium.launch()
+    for nom, f in T:
+        S, c = Etat(), nav.new_context(viewport={'width': 390, 'height': 844}); c.route('**/*', faux(S)); c.set_default_timeout(6000); p = c.new_page(); casse = []; p.on('pageerror', lambda e: casse.append(str(e)))
+        try: f(p, S); assert not casse, 'erreur dans la page : ' + casse[0]; print('✓', nom)
+        except Exception as e: rates += 1; print('✗', nom, '\n    ', str(e).split('\n')[0][:200])
+        c.close()
+    nav.close()
+print(f'{len(T) - rates} réussis, {rates} ratés'); sys.exit(1 if rates else 0)

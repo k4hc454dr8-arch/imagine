@@ -1,0 +1,173 @@
+// Un test par erreur trouvée le 25/12/2026. A = première série, B = deuxième série.
+import { appel, faux, HTML, neuf, personne, projet, SOURCE, sql, vraiQue } from "./outils.ts";
+const configato = (await sql`select html, publie_html from projects where slug = 'configato'`)[0]; // avant le premier nettoyage
+const test = (nom: string, f: () => Promise<void>) => Deno.test({ name: nom, sanitizeOps: false, sanitizeResources: false, fn: async () => { await neuf(); await f(); } });
+const J = 864e5, demain = (h: string, n = 2) => new Date(Date.now() + n * J).toISOString().slice(0, 10) + "T" + h;
+const rdv = (slug: string, debut: string, plus = {}) => ({ action: "message", slug, type: "reservation", champs: { Nom: "Karim", "E-mail": "karim@test.fr" }, creneau: { avec: "lea", debut, duree: 60 }, ...plus });
+
+test("A1 · Plus de 100 demandes : les anciennes restent visibles", async () => {
+  const u = await personne(), p = await projet(u);
+  await sql`insert into messages(project_id, type, champs, ip_hash) select ${p.id}, 'commande', '{"Nom":"x"}', 'x' from generate_series(1, 130)`;
+  const a = await appel("publier", { action: "messages" }, u); vraiQue(a.messages.length === 100 && a.suite === true, "la suite doit être annoncée", { n: a.messages.length, suite: a.suite });
+  const b = await appel("publier", { action: "messages", avant: a.messages.at(-1).id }, u), vus = new Set([...a.messages, ...b.messages].map((m) => m.id));
+  vraiQue(vus.size === 130 && b.suite === false, "les 130 demandes doivent être visibles", vus.size);
+});
+
+test("A2 · Rendez-vous annulé : « merci » ne rebloque pas l'heure", async () => {
+  const u = await personne(), p = await projet(u), quand = demain("10:00"), pris = async () => (await appel("publier", { action: "agenda", slug: p.slug })).occupes.length;
+  const r = await appel("publier", rdv(p.slug, quand)); vraiQue(r.ok && await pris() === 1, "la réservation doit passer", r);
+  const [m] = await sql`select id from messages`; await appel("publier", { action: "confirmer_message", message: m.id }, u);
+  await appel("publier", { action: "supprimer_message", message: m.id }, u); vraiQue(await pris() === 0, "l'heure doit se libérer");
+  await appel("publier", { action: "suivi_ecrire", slug: p.slug, jeton: r.suivi, texte: "ok merci" });
+  vraiQue(await pris() === 0, "l'heure doit rester libre après « merci »");
+  const l = (await appel("publier", { action: "messages" }, u)).messages[0]; vraiQue(l.heure_libre && !l.confirme_le && !l.supprime_le, "la demande revient, marquée annulée", l);
+  vraiQue((await appel("publier", rdv(p.slug, quand), undefined, "2.2.2.2")).ok, "un autre client doit pouvoir prendre l'heure");
+  vraiQue((await appel("publier", { action: "restaurer_message", message: m.id }, u)).pris === true, "reprendre une heure déjà prise doit être signalé");
+});
+
+test("A3 · L'employé IA dit quand le prix n'est pas encore en ligne", async () => {
+  const u = await personne(), p = await projet(u, { html: HTML("10", "<p>changement en attente</p>") }); await sql`insert into employes(projet, actif) values (${p.id}, true)`;
+  faux.ia = () => '{"message":"C\'est fait.","gestes":[{"type":"fiche","cle":"prix_pommes","valeur":"12","direct":true}]}';
+  const r = await appel("employe", { action: "parler", id: p.id, fil: [{ de: "moi", t: "Oui, confirme la tarte à 12 €" }] }, u);
+  vraiQue(r.faits?.length === 1, "le prix doit être changé", r); vraiQue(/aperçu/.test(r.faits[0].texte) && r.soucis.some((x: string) => /ancienne/.test(x)), "il doit prévenir que les clients voient l'ancien prix", r);
+});
+
+test("A4 · Agenda : heure de nuit, 24 h d'un coup, abus, faux nom, total absent", async () => {
+  const p = await projet(await personne()), etat = async () => (await sql`select controle from messages order by id desc limit 1`)[0].controle?.etat;
+  vraiQue((await appel("publier", rdv(p.slug, demain("03:00")))).statut === 400, "3 h du matin doit être refusé");
+  vraiQue((await appel("publier", rdv(p.slug, demain("10:00"), { creneau: { avec: "lea", debut: demain("10:00"), duree: 1440 } }))).statut === 400, "24 h d'un coup doit être refusé");
+  await appel("publier", rdv(p.slug, demain("10:00"), { creneau: { avec: "inventee", debut: demain("10:00"), duree: 60 } })); vraiQue(await etat() === "suspect", "un nom inconnu doit être signalé");
+  for (let i = 0; i < 5; i++) await appel("publier", rdv(p.slug, demain(`1${i}:00`, 3)));
+  vraiQue((await appel("publier", rdv(p.slug, demain("17:00", 3)))).statut === 429, "la 7e réservation du jour doit être refusée");
+  await appel("publier", { action: "message", slug: p.slug, type: "commande", champs: { Nom: "x", Articles: "2 × Tarte aux pommes" } }, undefined, "3.3.3.3"); vraiQue(await etat() === "absent", "une commande sans total doit être signalée");
+});
+
+test("A5 · « Signaler » prévient l'administration par e-mail", async () => {
+  await personne("patron@imagine.fr", true); const p = await projet(await personne());
+  await appel("publier", { action: "signaler", slug: p.slug, motif: "C'est une arnaque" });
+  vraiQue(faux.mails.some((m) => m.to[0] === "patron@imagine.fr" && m.text.includes("arnaque")), "l'administration doit recevoir le motif", faux.mails);
+});
+
+test("A6 · Un compte gratuit ne dépense pas l'IA sans fin", async () => {
+  const u = await personne(), p = await projet(u, { actif_jusqua: null, publie_html: null }), change = () => appel("creer", { action: "modifier", id: p.id, token: "t", demande: "change le titre" }, u);
+  await sql`insert into usage_ia(project_id, modele, entree, sortie) values (${p.id}, 'claude-sonnet-5-6', 100000, 140000)`;
+  const r = await change(); vraiQue(r.statut === 402 && r.payer, "au-delà du budget, on invite à payer", r); vraiQue(!faux.iaRecu.length, "l'IA ne doit pas être appelée");
+  await sql`update projects set actif_jusqua = now() + interval '9 days'`; vraiQue((await change()).statut === 200, "un client qui paie n'est pas bloqué");
+});
+
+test("A7 · Une création refusée reste comptée contre les abus", async () => {
+  const u = await personne(), essai = () => appel("creer", { action: "creer", idee: "Une idée assez longue" }, u); faux.ia = () => "REFUS";
+  for (let i = 0; i < 3; i++) await essai(); const n = faux.iaRecu.length, r = await essai();
+  vraiQue(n === 3 && faux.iaRecu.length === 3 && r.statut === 402, "le 4e essai raté du jour doit être arrêté avant l'IA", { appels: faux.iaRecu.length, r });
+});
+
+test("A8 · Les alertes laissent de la place aux codes de connexion", async () => {
+  await personne("patron@imagine.fr", true); const p = await projet(await personne("jo@test.fr")); await sql`update reglages set valeur = valeur || '{"notifs_par_jour":2}' where cle = 'limites'`;
+  try {
+    for (let i = 0; i < 4; i++) await appel("publier", { action: "message", slug: p.slug, type: "contact", champs: { Nom: "x" + i } });
+    vraiQue(faux.mails.filter((m) => m.to[0] === "jo@test.fr").length === 2, "2 alertes au maximum", faux.mails.map((m) => m.to[0])); vraiQue(faux.mails.filter((m) => m.to[0] === "patron@imagine.fr").length === 1, "l'administration est prévenue une fois");
+    await appel("publier", { action: "lien_connexion", email: "nouveau@test.fr" }); vraiQue(faux.mails.at(-1)!.to[0] === "nouveau@test.fr", "le code de connexion doit partir quand même");
+  } finally { await sql`update reglages set valeur = valeur || '{"notifs_par_jour":70}' where cle = 'limites'`; }
+});
+
+test("A9 · Plusieurs personnes derrière la même connexion peuvent créer", async () => {
+  faux.ia = () => HTML(); for (let i = 1; i <= 5; i++) { const r = await appel("creer", { action: "creer", idee: "Une idée assez longue" }, await personne()); vraiQue(r.fin, `la personne n° ${i} doit pouvoir créer`, r); }
+});
+
+test("A10 · La date affichée est celle du prochain paiement", async () => {
+  const u = await personne(), paie = Date.now() + 20 * J; await projet(u, { abonnement: "sub_1", abonnement_statut: "active", actif_jusqua: new Date(paie + 3 * J) });
+  const s = (await appel("compte", { action: "lire" }, u)).sites[0]; vraiQue(Math.abs(Date.parse(s.jusqua) - paie) < 60000, "les 3 jours de marge ne doivent pas être affichés", s.jusqua);
+});
+
+test("A11 · Un petit changement n'efface pas la bonne version", async () => {
+  const u = await personne(), p = await projet(u), bonne = p.html;
+  await sql`update projects set html = ${HTML("10", "ABÎMÉ PAR L'IA")} where id = ${p.id}`; await appel("publier", { action: "fiche", id: p.id, valeurs: { prix_pommes: "15" } }, u);
+  const l = (await appel("assistant", { action: "versions", id: p.id }, u)).versions; vraiQue(l?.length === 2, "les deux versions doivent être gardées", l);
+  await appel("assistant", { action: "annuler", id: p.id, version: l[1].id }, u); vraiQue((await sql`select html from projects where id = ${p.id}`)[0].html === bonne, "la bonne version doit revenir");
+});
+
+test("A12 · Passage de Stripe en réel : les anciens numéros de test ne bloquent pas", async () => {
+  const u = await personne(); await sql`update clients set stripe_client = 'cus_test' where user_id = ${u}`; const p = await projet(u, { abonnement: "sub_test", abonnement_statut: "active", actif_jusqua: null, publie_html: null });
+  faux.stripe = (m, c) => /_test/.test(c) && !c.includes("?") ? 404 : c === "customers" ? { id: "cus_reel" } : c.startsWith("checkout/sessions") && m === "POST" ? { id: "cs_1", url: "https://payer" } : { data: [] };
+  const r = await appel("paiement", { action: "payer", id: p.id }, u); vraiQue(r.url === "https://payer", "la page de paiement doit s'ouvrir", r);
+  vraiQue((await sql`select stripe_client from clients where user_id = ${u}`)[0].stripe_client === "cus_reel", "le client doit avoir un nouveau numéro");
+});
+
+test("B3 · Commande envoyée deux fois : une seule arrive", async () => {
+  const p = await projet(await personne()), cle = crypto.randomUUID(), c = { action: "message", cle, slug: p.slug, type: "commande", champs: { Nom: "Jo", Total: "10 €" } };
+  const [a, b] = [await appel("publier", c), await appel("publier", c)]; vraiQue(a.suivi && a.suivi === b.suivi, "le même suivi doit revenir", [a, b]); vraiQue((await sql`select 1 from messages`).length === 1, "une seule commande");
+  await Promise.all([1, 2, 3].map(() => appel("publier", { ...c, cle: "11111111-1111-1111-1111-111111111111" }))); vraiQue((await sql`select 1 from messages`).length === 2, "même trois envois au même instant");
+  const r = rdv(p.slug, demain("10:00"), { cle: crypto.randomUUID() }); await appel("publier", r); vraiQue((await appel("publier", r)).ok, "réessayer sa propre réservation ne doit pas dire « déjà pris »");
+});
+
+test("B4 · Un changement interrompu reprend, même sur un vieux projet", async () => {
+  const p = await projet(await personne(), { created_at: new Date(Date.now() - 200 * J), travail: { type: "modifier", etape: 1, debut: 0 } });
+  const [j] = await sql`select command from cron.job where jobname = 'creations'`; await sql.unsafe(j.command);
+  vraiQue((await sql`select corps->>'id' id from net.appels`)[0]?.id === p.id, "la tâche automatique doit reprendre le projet");
+});
+
+test("B5 · Achat d'un nom en .fr bloqué : l'administration est prévenue", async () => {
+  await personne("patron@imagine.fr", true); const u = await personne(), avance = () => appel("domaine", { action: "avancer", jeton: "cle-de-test" }), etat = async (d: string) => (await sql`select etat, essais from domaines where domaine = ${d}`)[0];
+  const a = await projet(u, { abonnement: "s1" }), b = await projet(u, { abonnement: "s2" }), c = await projet(u, { abonnement: "s3" }), vieux = new Date(Date.now() - 2 * 36e5);
+  await sql`insert into domaines ${sql([{ projet: a.id, domaine: "annule.fr", etat: "commande", commande_ovh: 1, essais: 0, maj: vieux }, { projet: b.id, domaine: "coupe.fr", etat: "achat_lance", commande_ovh: null, essais: 0, maj: vieux }, { projet: c.id, domaine: "panne.fr", etat: "livre", commande_ovh: 3, essais: 19, maj: vieux }])}`;
+  faux.ovh = (_m, x) => x.includes("/order/1/") ? "cancelled" : new Error("panne"); await avance();
+  for (const d of ["annule.fr", "coupe.fr", "panne.fr"]) vraiQue(faux.mails.some((m) => m.to[0] === "patron@imagine.fr" && m.subject.includes(d)), d + " : un e-mail doit partir", faux.mails.map((m) => m.subject));
+  vraiQue((await etat("coupe.fr")).etat === "a_verifier", "un achat coupé ne doit jamais être recommencé tout seul"); vraiQue((await etat("panne.fr")).etat === "livre", "une simple panne doit être réessayée");
+});
+
+test("B6 · Pas de mode d'emploi du patron sur le site public", async () => {
+  vraiQue(!/ajouter mes photos|Mettre mes vraies photos|"photos"\]/.test(configato.publie_html) && configato.publie_html.includes("Tartes maison") && configato.publie_html.includes('id="infos"'), "Configato ne doit plus montrer l'aide, et garder le reste", configato.publie_html);
+  vraiQue((await sql`select 1 from consignes where cle in ('creer','retouche') and texte like '%destiné au propriétaire%'`).length === 2, "l'IA doit avoir la consigne");
+});
+
+test("B7 · Lien partagé d'un site en .fr : nom, phrase et photo", async () => {
+  const p = await projet(await personne(), { publie_html: HTML("10", '<img src="https://ojvtvkfuhqxzgktinoli.supabase.co/storage/v1/object/public/photos/banque/12-g.jpg">') }); await sql`insert into domaines(projet, domaine, etat) values (${p.id}, 'jo.fr', 'actif')`;
+  faux.page = Deno.readTextFileSync(SOURCE + "/s/index.html"); const { SCRIPT } = await import(`file://${SOURCE}/supabase/functions/domaine/affichage.ts`), w = (await import("data:text/javascript;base64," + btoa(unescape(encodeURIComponent(SCRIPT.replaceAll("https://ojvtvkfuhqxzgktinoli.supabase.co/functions", "http://faux.supabase.co/functions")))))).default;
+  const h = await (await w.fetch(new Request("https://jo.fr/"))).text(); for (const x of ['og:title" content="Tartes de Jo"', 'og:description" content="Tartes &amp; gâteaux maison"', "photos/banque/12-g.jpg", `IMAGINE_SLUG="${p.slug}"`]) vraiQue(h.includes(x), "il manque : " + x);
+});
+
+test("B8 · Outre-mer : l'heure du commerce, pas celle de Paris", async () => {
+  const u = await personne(), p = await projet(u), D = Date, t = D.parse("2027-01-15T14:00:00Z"); // 10 h en Guadeloupe, 15 h à Paris
+  await appel("publier", { action: "publier", id: p.id, token: "t", fuseau: "America/Guadeloupe" }, u); await sql`update projects set actif_jusqua = '2027-06-01'`;
+  // deno-lint-ignore no-explicit-any
+  (globalThis as any).Date = class extends D { constructor(...a: any[]) { a.length ? super(...(a as [any])) : super(t); } static now() { return t; } };
+  try { const r = await appel("publier", rdv(p.slug, "2027-01-15T14:00")); vraiQue(r.ok, "14 h doit être possible quand il est 10 h sur place", r); vraiQue((await appel("publier", rdv(p.slug, "2027-01-15T09:00"))).statut === 400, "9 h est bien passé"); } finally { globalThis.Date = D; }
+});
+
+test("B9 · L'employé IA voit toutes les demandes, même anciennes", async () => {
+  const u = await personne(), p = await projet(u); await sql`insert into employes(projet, actif, seul, depuis) values (${p.id}, true, true, now() - interval '200 days')`;
+  const [v] = await sql`insert into messages(project_id, type, champs, ip_hash, created_at, confirme_le) values (${p.id}, 'contact', '{"Nom":"Ancien"}', 'x', now() - interval '100 days', now()) returning id`;
+  await sql`insert into messages(project_id, type, champs, ip_hash, gere_jusqua) select ${p.id}, 'contact', '{"Nom":"x"}', 'x', 0 from generate_series(1, 60)`;
+  vraiQue((await appel("employe", { action: "etat", id: p.id }, u)).attendent === 60, "60 demandes attendent, il doit en compter 60");
+  await sql`insert into echanges(message_id, de, texte) values (${v.id}, 'client', 'Vous êtes ouverts samedi ?')`; faux.ia = () => '{"decision":"repondre","texte":"Oui, à samedi.","note":"Répondu."}';
+  await appel("employe", { action: "tour", jeton: "cle-de-test" }); vraiQue((await sql`select 1 from echanges where message_id = ${v.id} and de = 'patron'`).length === 1, "il doit répondre au client de l'ancienne demande");
+});
+
+test("B10 · Changement d'adresse : l'ancien lien marche et reste réservé", async () => {
+  const u = await personne(), autre = await personne(), p = await projet(u, { slug: "vieille-adresse" }), q = await projet(autre);
+  await appel("publier", { action: "publier", id: p.id, token: "t", slug: "belle-adresse" }, u); vraiQue((await appel("publier", { action: "site", slug: "vieille-adresse" })).ailleurs === "belle-adresse", "l'ancien lien doit mener au nouveau");
+  vraiQue((await appel("publier", { action: "publier", id: q.id, token: "t", slug: "vieille-adresse" }, autre)).statut === 409, "un autre ne doit pas pouvoir la prendre");
+});
+
+test("B11 · Carte refusée : 3 jours, un e-mail, et de quoi payer", async () => {
+  const u = await personne("jo@test.fr"), p = await projet(u, { abonnement: "sub_1", abonnement_statut: "active" }), s = Math.floor(Date.now() / 1000); await sql`update clients set stripe_client = 'cus_1' where user_id = ${u}`;
+  faux.stripe = (_m, c) => c.startsWith("subscriptions/") ? { id: "sub_1", status: "past_due", current_period_start: s, current_period_end: s + 30 * 86400, metadata: { projet: p.id } } : c.startsWith("billing_portal") ? { id: "bpc", url: "https://carte" } : { id: "cus_1" };
+  const r = await appel("paiement", { action: "payer", id: p.id }, u), [x] = await sql`select actif_jusqua from projects where id = ${p.id}`, jours = (x.actif_jusqua - Date.now()) / J;
+  vraiQue(jours > 2.9 && jours < 3.1, "le site doit rester 3 jours", jours); vraiQue(faux.mails.some((m) => m.to[0] === "jo@test.fr"), "un e-mail doit partir"); vraiQue(r.url === "https://carte", "la page pour changer de carte doit s'ouvrir", r);
+});
+
+test("B13 · On peut supprimer un seul projet, et tout ce qui va avec", async () => {
+  const u = await personne(), p = await projet(u, { abonnement: "sub_1" }), reste = await projet(u), arret: string[] = []; faux.stripe = (m, c) => { arret.push(m + " " + c); return {}; };
+  await sql`insert into photos(user_id, project_id, chemin) values (${u}, ${p.id}, 'a/perdue.jpg'), (${u}, ${reste.id}, 'a/gardee.jpg')`; await appel("publier", { action: "message", slug: p.slug, type: "contact", champs: { Nom: "x" } });
+  vraiQue((await appel("compte", { action: "supprimer_projet", id: p.id, mot: "SUPPRIMER" }, await personne())).statut === 404, "personne d'autre ne peut le supprimer");
+  const r = await appel("compte", { action: "supprimer_projet", id: p.id, mot: "SUPPRIMER" }, u); vraiQue(r.ok, "la suppression doit passer", r);
+  vraiQue((await sql`select id from projects`).map((x) => x.id).join() === reste.id && !(await sql`select 1 from messages`).length, "seul l'autre projet doit rester"); vraiQue(arret.includes("DELETE subscriptions/sub_1"), "l'abonnement doit s'arrêter", arret); vraiQue(faux.effaces.join() === "a/perdue.jpg", "seules ses photos partent", faux.effaces);
+});
+
+test("B14 · Les mentions légales du commerçant arrivent sur son site", async () => {
+  const u = await personne(), p = await projet(u), v = { nom: "Jo Pâtisserie", contact: "jo@test.fr" };
+  vraiQue((await appel("publier", { action: "mentions", id: p.id, valeurs: { nom: "x" } }, u)).statut === 400, "un contact est obligatoire"); await appel("publier", { action: "mentions", id: p.id, valeurs: v }, u);
+  vraiQue((await appel("publier", { action: "site", slug: p.slug })).mentions?.nom === "Jo Pâtisserie", "le visiteur doit les recevoir");
+});
+
+Deno.test("Fermeture de la base d'essai", { sanitizeOps: false, sanitizeResources: false }, () => sql.end());
