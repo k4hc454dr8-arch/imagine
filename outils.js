@@ -114,10 +114,11 @@
         catch (e) { if (e.fini) { info("Le partage est terminé sur ce téléphone. Vos données y restent."); return { fini: true }; } if (e.trop) { info(e.message); return { trop: true }; } throw e; }
       }
       if (nom === "envoyer") {
-        let r; try { r = await post("publier", { action: "message", type: a.type, champs: a.champs }); } catch (e) { info("Non envoyé : " + e.message); throw e; }
+        let r; try { r = await post("publier", { action: "message", type: a.type, champs: a.champs, ...(a.creneau ? { creneau: a.creneau } : {}), ...(a.libere ? { libere: a.libere, jetons: lit("imagine_suivi_" + slug, []) } : {}) }); } catch (e) { info("Non envoyé : " + e.message); throw e; }
         if (suivi && r.suivi) suivi(r.suivi);
         info("✓ Bien transmis. La réponse arrivera dans « Mes commandes », en bas."); return { ok: true };
       }
+      if (nom === "agenda") return (await post("publier", { action: "agenda", du: a.du, au: a.au })).occupes;
       if (nom === "moi") return lit(K, null) ? op("moi") : null;
       if (nom === "sortir") { const r = await op("sortir").catch(() => null); ecrit(K, null); qui = null; return r; }
       if (nom === "connecter") {
@@ -131,7 +132,7 @@
 
   window.outilsEssai = function (cle, info, enLigne) {
     const K = "imagine_essai_" + cle, MOI = { id: "moi", pseudo: "Vous" };
-    let b = lit(K, null) || { co: false, n: 0, l: [] };
+    let b = lit(K, null) || { co: false, n: 0, l: [] }, rdv = [];
     const garde = () => { if (cle !== "controle") ecrit(K, b); };
     const vue = (x) => ({ id: x.id, objet: x.o, auteur: MOI, date: x.d, a_moi: b.co, prive: x.p, reactions: x.r.length ? Object.fromEntries(x.r.map((t) => [t, 1])) : {}, mes_reactions: b.co ? x.r : [] });
     const doit = () => { if (!b.co) throw new Error("Connectez-vous pour continuer."); };
@@ -140,6 +141,9 @@
       if (nom === "carte") return cle === "controle" ? null : plan(a, info);
       if (nom === "partage_etat") return { relie: false };
       if (nom === "partage_ouvrir") { info(enLigne ? "Ceci est l'aperçu. Pour partager, touchez « Ouvrir mon vrai site »." : "Aperçu : le partage marchera une fois votre appli en ligne. Un code permettra à chacun de la rejoindre."); return null; }
+      if (nom === "agenda") return rdv.slice();
+      if (nom === "envoyer" && a.type === "reservation" && a.creneau) { const c = a.creneau, avec = String(c.avec || "").toLowerCase(), t = Date.parse(c.debut + "Z"), f = (x) => new Date(x).toISOString().slice(0, 16); if (t) rdv.push({ avec, debut: f(t), fin: f(t + (c.duree || 30) * 60000) }); }
+      if (nom === "envoyer" && a.libere) rdv = rdv.filter((x) => !(x.debut === a.libere.debut && x.avec === String(a.libere.avec || "").toLowerCase()));
       if (nom === "envoyer") { info(enLigne ? "Ceci est l'aperçu : rien n'a été envoyé. Pour un vrai essai, touchez « Ouvrir mon vrai site »." : "Aperçu : une fois le site en ligne, cet envoi arrivera dans « Messages »."); return { ok: true }; }
       if (nom === "moi") return b.co ? MOI : null;
       if (nom === "connecter") { if (!b.co) info("Aperçu : vous êtes connecté sous le nom « Vous ». En ligne, chaque visiteur aura son compte."); b.co = true; garde(); return MOI; }

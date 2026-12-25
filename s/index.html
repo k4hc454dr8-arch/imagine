@@ -33,8 +33,8 @@ body{padding-top:env(safe-area-inset-top)}footer #mes{background:linear-gradient
 <dialog id="di" aria-labelledby="dit"><h2 id="dit">Ajouter à l'écran d'accueil</h2><p id="din" style="margin:0 0 6px"></p><ol id="dio" style="margin:0;padding-left:22px;line-height:1.7"></ol><form method="dialog" class="b"><button class="ok">C'est compris</button></form></dialog>
 <dialog id="d"><form method="dialog"><h2>Signaler ce site</h2><label for="m">Quel est le problème ? (arnaque, contenu illégal, copie…)</label><textarea id="m" rows="4" maxlength="1000"></textarea><p id="r" role="status"></p><div class="b"><button value="non">Fermer</button><button type="button" class="ok" id="env">Envoyer</button></div></form></dialog>
 <dialog id="dm" aria-labelledby="dmt"><header><h2 id="dmt">Mes commandes et messages</h2><button type="button" id="dmx" aria-label="Fermer">✕</button></header><nav id="dml" hidden></nav><div id="dmc"></div><form id="dmf"><textarea id="dmi" rows="1" maxlength="1000" placeholder="Votre message" aria-label="Votre message"></textarea><button class="ok">Envoyer</button></form><p id="dme" role="alert"></p><form id="dmr" hidden><p style="margin:0">Vous avez déjà commandé ou écrit ici ? Indiquez l'<b>e-mail</b> donné à ce moment-là : vous recevrez le lien de votre discussion.</p><input id="dmm" type="email" autocomplete="email" placeholder="vous@exemple.fr" aria-label="Votre e-mail"><button class="ok">Retrouver mes commandes</button><p id="dmo" role="status"></p></form><p class="pt" id="dmp">Discussion gardée sur ce téléphone. <button type="button" id="dmk">Copier mon lien privé</button></p></dialog>
-<script src="../cadre.js?v=9"></script>
-<script src="../outils.js?v=10"></script>
+<script src="../cadre.js?v=10"></script>
+<script src="../outils.js?v=11"></script>
 <script>
 const BASE = "https://ojvtvkfuhqxzgktinoli.supabase.co/functions/v1/", API = BASE + "publier";
 const $ = (i) => document.getElementById(i);

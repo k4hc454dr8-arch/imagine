@@ -1,5 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { stripe, modeCle } from "./stripe.ts";
+import { pageUnique, vivant } from "./unique.ts";
 
 // Paiement de la mise en ligne (une fois) puis abonnement mensuel, avec Stripe.
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
@@ -32,6 +33,15 @@ async function applique(abo: Abo) {
   const { data: p } = await db.from("projects").select("abonnement,actif_jusqua,html,title,slug,publie_html").eq("id", id).maybeSingle();
   if (!p) return null;
   if (!bon && p.abonnement && p.abonnement !== abo.id) return null; // ancien abonnement : ne touche pas au nouveau
+  // Dernier filet : si un autre abonnement paie déjà ce site, celui-ci s'arrête sans jamais être prélevé au mois
+  if (bon && p.abonnement && p.abonnement !== abo.id) {
+    const autre = await stripe("subscriptions/" + p.abonnement).catch(() => null);
+    if (vivant(autre)) {
+      console.error("abonnement en double", id, abo.id);
+      if (!abo.cancel_at_period_end) await stripe("subscriptions/" + abo.id, { cancel_at_period_end: true });
+      return { actif: true };
+    }
+  }
   const maj: Record<string, unknown> = { abonnement: abo.id, abonnement_statut: abo.cancel_at_period_end && bon ? "fin_prevue" : abo.status, actif_jusqua: fin.toISOString() };
   // Premier paiement : le site part en ligne tout seul
   if (bon && !p.publie_html && p.slug && p.html && p.abonnement !== abo.id) Object.assign(maj, { publie_html: p.html, publie_titre: p.title, publie_le: new Date().toISOString() });
@@ -102,11 +112,13 @@ Deno.serve(async (req) => {
       let sc = c?.stripe_client;
       if (!sc) {
         sc = (await stripe("customers", { email: user.email, metadata: { imagine: user.id } })).id;
-        await db.from("clients").upsert({ user_id: user.id, stripe_client: sc });
+        await db.from("clients").upsert({ user_id: user.id }, { onConflict: "user_id", ignoreDuplicates: true });
+        await db.from("clients").update({ stripe_client: sc }).eq("user_id", user.id).is("stripe_client", null).throwOnError();
+        sc = (await db.from("clients").select("stripe_client").eq("user_id", user.id).single().throwOnError()).data!.stripe_client; // deux onglets : le même client pour les deux
       }
       await webhook();
       const mot = p.kind === "appli" ? "app" : "site", deja = !!p.abonnement; // un ancien client qui revient ne repaie pas la mise en ligne
-      const s = await stripe("checkout/sessions", {
+      const r = await pageUnique(stripe, sc, p.id, {
         mode: "subscription", customer: sc, client_reference_id: user.id, locale: "fr", metadata: { projet: p.id },
         line_items: [
           { quantity: 1, price_data: { currency: "eur", unit_amount: t.mois, recurring: { interval: "month" }, product_data: { name: `Imagine · votre ${mot} en ligne (par mois)` } } },
@@ -115,7 +127,8 @@ Deno.serve(async (req) => {
         subscription_data: { metadata: { projet: p.id }, ...(deja ? {} : { trial_period_days: t.jours_inclus }) },
         success_url: APPLI + "?paiement={CHECKOUT_SESSION_ID}", cancel_url: APPLI + "?projet=" + p.id,
       });
-      return json({ url: s.url });
+      if (r.abo) { await applique(r.abo); return json({ deja: true }); }
+      return json({ url: r.url });
     }
 
     if (b.action === "gerer") {

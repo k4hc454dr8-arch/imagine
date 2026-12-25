@@ -194,8 +194,8 @@ nav.bar button[aria-current=page] svg{filter:drop-shadow(0 3px 3px var(--ombre))
   <button type="button" data-go="messages"><span class="ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg><span class="bulle hidden" id="bulle"></span></span>Messages</button>
   <button type="button" data-go="compte"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/></svg>Compte</button>
 </nav>
-<script src="cadre.js?v=9"></script>
-<script src="outils.js?v=10"></script>
+<script src="cadre.js?v=10"></script>
+<script src="outils.js?v=11"></script>
 <script src="styles.js?v=1"></script>
 <script src="legal.js?v=1"></script>
 <script>
@@ -576,6 +576,8 @@ function ecranBaguette(erreur) {
   <ul class="avant rassure"><li>Créer, voir et corriger : gratuit</li><li>${euros(TARIF.mise_en_ligne)} seulement si vous mettez en ligne, puis ${euros(TARIF.mois)} par mois après ${TARIF.jours_inclus} jours</li><li>${app ? "Votre app s'ouvre avec un lien et s'ajoute à l'écran d'accueil. Rien à télécharger" : "Votre site s'ouvre avec un lien, puis avec votre nom en .fr"}</li></ul>`
   : e === "metier" ? `<div class="metiers" role="group" aria-label="Votre métier">${METIERS.map(([i, m]) => `<button type="button" class="metier" data-m="${esc(m)}"><span aria-hidden="true">${i}</span>${esc(m)}</button>`).join("")}</div>
   <form class="card hidden" id="autre"><div class="libre"><input class="champ" id="mautre" maxlength="100" placeholder="Ex. : fleuriste, prof de guitare…" aria-label="Votre métier ou activité" autocomplete="off"><button class="send" aria-label="Valider">${IC.send}</button></div></form><p class="err ${erreur ? "" : "hidden"}" style="margin:14px 20px 0" role="alert">${esc(erreur || "")}</p>` : ""}`;
+  // Plus de création disponible : on le dit tout de suite, avant d'écrire quoi que ce soit
+  if (!erreur && connecte()) publier({ action: "droits" }).then((d) => { if (tour === v && magie.etape === e && !d.admin && !d.sites && d.creations === 0) { if (reco) reco.annule(); ecranOffre("Votre création offerte est utilisée. Mettez votre projet en ligne pour en créer d'autres."); } }).catch(() => {});
   $("#back").onclick = () => { if (reco) reco.annule(); if (e === "metier" && magie.type) return va({ etape: "idee", type: magie.type, texte: magie.texte }); magie = {}; gardeMagie(); location.hash = ""; };
   if (e === "metier") {
     const choisit = (m) => { if (m.length > 1) va({ etape: "directions", metier: m, type: magie.type, texte: magie.texte }); };
@@ -1087,11 +1089,13 @@ async function ecranMessages() {
     const ch = Object.entries(m.champs), v = (r) => (ch.find(([k, x]) => r.test(k) && x) || [])[1];
     return { ch, nom: v(/^(pr[ée]nom|nom)/i), date: v(/date|jour/i), heure: v(/heure|moment|cr[ée]neau/i), mail: ch.map(([, x]) => x).find((x) => /^\S+@\S+\.\S+$/.test(x)), tel: ch.filter(([k]) => /t[ée]l|portable|mobile|num[ée]ro/i.test(k)).map(([, x]) => x).find((x) => /^\+?[\d .()-]{8,20}$/.test(x)) };
   };
+  // Total envoyé par le téléphone du client, comparé par le serveur aux prix du site
+  const totalVu = (m) => { const c = m.controle, e = (n) => euros(Math.round(n * 100)); return !c ? "" : c.etat === "bas" ? `<p class="gere avous" role="alert">⚠️ <b>Total trop bas.</b> Le client a envoyé ${e(c.recu)}, vos prix donnent ${e(c.attendu)}. Vérifiez avant de confirmer.</p>` : c.etat === "haut" ? `<p class="gere">ℹ️ Vos prix donnent ${e(c.attendu)}, le client a envoyé ${e(c.recu)}. Livraison ou supplément ?</p>` : c.etat === "ok" ? `<p class="note" style="margin:8px 0 0">✓ Total vérifié avec vos prix</p>` : `<p class="note" style="margin:8px 0 0">Total calculé sur le téléphone du client : vérifiez-le avant de confirmer.</p>`; };
   const carte = (m) => {
     if (m.supprime_le) return `<article class="msg jete" data-id="${m.id}"><p style="margin:0"><b>${TYPES[m.type] || "Message"}</b> de ${esc(infos(m).nom || court(m))} dans la corbeille.</p><div class="act"><button type="button" data-remettre>Remettre</button></div></article>`;
     const { ch, mail, tel } = infos(m);
     return `<article class="msg ${m.lu ? "" : "neuf"}" data-id="${m.id}"><header><span><b>${TYPES[m.type] || "Message"}</b>${m.confirme_le ? ' <em class="ok1">✓ Confirmée</em>' : ""}${m.etape ? ` <em class="ok1">${m.etape === "prete" ? "🎁 Prête" : "✓ Terminée"}</em>` : ""}<br>${esc(m.site)}</span><time>${new Date(m.created_at).toLocaleString("fr-FR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</time></header>
-    <dl>${ch.map(([k, x]) => `<div><dt>${esc(k)}</dt><dd>${esc(x)}</dd></div>`).join("")}</dl>${m.gere_decision && m.gere_decision !== "rien" ? `<p class="gere ${m.gere_decision === "laisser" ? "avous" : ""}">🙋 <b>${m.gere_decision === "laisser" ? "Votre employé vous la laisse." : "Votre employé s'en est occupé."}</b> ${esc(m.gere_note || "")}</p>` : ""}${fil(m)}
+    <dl>${ch.map(([k, x]) => `<div><dt>${esc(k)}</dt><dd>${esc(x)}</dd></div>`).join("")}</dl>${totalVu(m)}${m.gere_decision && m.gere_decision !== "rien" ? `<p class="gere ${m.gere_decision === "laisser" ? "avous" : ""}">🙋 <b>${m.gere_decision === "laisser" ? "Votre employé vous la laisse." : "Votre employé s'en est occupé."}</b> ${esc(m.gere_note || "")}</p>` : ""}${fil(m)}
     <div class="act">${aConfirmer(m) && !m.confirme_le ? `<button type="button" class="conf" data-conf>✓ Confirmer la ${m.type === "commande" ? "commande" : "réservation"}</button>` : ""}${aConfirmer(m) && m.confirme_le && m.etape !== "terminee" ? `<button type="button" data-etape="${m.type === "commande" && !m.etape ? "prete" : "terminee"}">${m.type === "commande" && !m.etape ? "🎁 C'est prêt" : m.type === "commande" ? "✓ Remise au client" : "✓ Terminée"}</button>` : ""}${tel ? `<a href="tel:${esc(tel.replace(/[^\d+]/g, ""))}">Appeler</a>` : ""}${mail ? `<a href="mailto:${esc(mail)}">Répondre</a>` : ""}<button type="button" data-sup>Supprimer</button></div></article>`;
   };
   const brouillons = {};

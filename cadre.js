@@ -38,7 +38,7 @@
       parent.postMessage({ imagine: "demande", id, nom, args: a }, "*");
       if (delai) setTimeout(() => { if (attente[id]) { delete attente[id]; non(new Error("Pas de réponse, réessayez.")); } }, delai);
     });
-    const envoyer = (type, champs) => { clearTimeout(auto); auto = null; return demande("envoyer", { type: String(type || "message"), champs }, 20000); };
+    const envoyer = (type, champs, o) => { clearTimeout(auto); auto = null; return demande("envoyer", { type: String(type || "message"), champs, creneau: o && o.creneau, libere: o && o.libere }, 20000); };
     /* Partage à plusieurs : l'appli donne lire() et ecrire(etat), le reste se fait ici.
        base = dernière version commune connue ; elle sert à fusionner sans perdre les changements de chacun. */
     const objet = (x) => x && typeof x === "object" && !Array.isArray(x);
@@ -141,6 +141,7 @@
         supprimer: (id) => demande("supprimer", { id }, 20000),
         reagir: (id, type) => demande("reagir", { id, type }, 20000),
       }),
+      agenda: Object.freeze({ occupes: (o) => demande("agenda", { du: o && o.du, au: o && o.au }, 20000) }),
       partage,
     }) });
     addEventListener("message", (e) => {
