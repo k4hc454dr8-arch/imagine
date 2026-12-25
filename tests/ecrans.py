@@ -8,10 +8,13 @@ srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(Muet, 
 B, PID = f'http://127.0.0.1:{srv.server_port}/', '11111111-1111-1111-1111-111111111111'
 SITE = '<!doctype html><html><head><title>Test</title></head><body><button id="b">go</button><script>b.onclick=()=>window.Imagine.envoyer("commande",{Nom:"Jo",Total:"10 €"}).catch(()=>{})</script></body></html>'
 PLEIN = '<!doctype html><html><head></head><body><script>setTimeout(()=>localStorage.setItem("x","a".repeat(1600000)),300);setTimeout(()=>localStorage.setItem("x","ok"),2500)</script></body></html>'
+FORM = '<!doctype html><html><head><title>Test</title></head><body><form id="f"><input type="email" id="m" required><button>Commander</button></form><p id="o"></p><script>f.onsubmit=async(e)=>{e.preventDefault();%s;o.textContent="Merci, votre commande est enregistrée"}</script></body></html>'
+PERD = FORM % '/* window.Imagine.envoyer oublié */localStorage.setItem("c",m.value)'
+BON = FORM % 'await window.Imagine.envoyer("commande",{"E-mail":m.value})'
 T = []
 def test(nom): return lambda f: T.append((nom, f))
 class Etat:
-    def __init__(s): s.appels, s.cles, s.en_ligne, s.coupe, s.mentions = [], [], True, 0, None
+    def __init__(s): s.appels, s.cles, s.en_ligne, s.coupe, s.mentions, s.html = [], [], True, 0, None, SITE
 def faux(S):
     def route(r):
         q = r.request
@@ -28,12 +31,14 @@ def faux(S):
             return j({'ok': True, 'suivi': PID})
         if a == 'site': return j({'ailleurs': 'neuf'} if b['slug'] == 'vieux' else {'html': PLEIN if b['slug'] == 'plein' else SITE, 'titre': 'Test', 'vie': {'annonces': [], 'ruptures': []}, 'mentions': {'nom': 'Jo Pâtisserie', 'contact': 'jo@ex.fr'}})
         if a == 'retirer': S.en_ligne = False; return j({'ok': True})
+        if a == 'corriger': S.html = BON; return j({'ok': True})
+        if a == 'publier': S.en_ligne = True; return j({'ok': True, 'slug': 'test', 'publie_le': '2026-12-25T10:00:00Z'})
         if a == 'mentions': S.mentions = b.get('valeurs') or S.mentions; return j({'mentions': S.mentions})
         if a == 'messages' and not b.get('compte'):
             h = b.get('avant') or 151
             l = [{'id': i, 'project_id': PID, 'type': 'reservation', 'champs': {'Nom': f'Client {i}'}, 'lu': True, 'created_at': '2026-12-24T10:00:00Z', 'site': 'Test', 'slug': 'test', 'echanges': [], 'heure_libre': i == 150} for i in range(h - 1, max(h - 101, 0), -1)]
             return j({'non_lus': 0, 'messages': l, 'suite': len(l) == 100})
-        return j({'suivi': {'demandes': []}, 'messages': {'non_lus': 0}, 'voir': {'id': PID, 'title': 'Test', 'kind': 'site', 'slug': 'test', 'html': SITE, 'status': 'ready', 'updated_at': '2026-12-23T10:00:00Z', 'publie_le': '2026-12-23T10:00:01Z' if S.en_ligne else None},
+        return j({'suivi': {'demandes': []}, 'messages': {'non_lus': 0}, 'voir': {'id': PID, 'title': 'Test', 'kind': 'site', 'slug': 'test', 'html': S.html, 'status': 'ready', 'updated_at': '2026-12-23T10:00:00Z', 'publie_le': '2026-12-23T10:00:01Z' if S.en_ligne else None},
             'droits': {'connecte': True, 'admin': False, 'paye': True, 'abonnement': True, 'statut': 'active', 'sites': 1, 'creations': 3}, 'photos': {'photos': []}, 'etat': {'domaine': None, 'vie': [], 'recues': 0, 'attendent': 0, 'actif': None, 'seul': False, 'regles': '', 'gerees': []},
             'versions': {'versions': [{'id': 3, 'created_at': '2026-12-24T10:00:00Z'}, {'id': 2, 'created_at': '2026-12-23T10:00:00Z'}]},
             'lire': {'nom': '', 'telephone': '', 'photo': '', 'avertir': True, 'email': 'a@b.fr', 'factures': True, 'sites': [{'id': PID, 'titre': 'Test', 'en_ligne': True, 'paye': True, 'jusqua': '2027-01-22T10:00:00Z', 'abonne': True, 'statut': 'active'}]}}.get(a, {'ok': True}))
@@ -81,6 +86,17 @@ def _(p, S):
 def _(p, S):
     ouvre(p, 'p/' + PID); p.locator('#mentions summary').click(); p.fill('[data-m=nom]', 'Jo'); p.fill('[data-m=contact]', 'jo@ex.fr'); p.locator('#mentions button').click(); p.wait_for_timeout(300); assert S.mentions and S.mentions['nom'] == 'Jo', 'non enregistrées'
     p.goto(B + 's/?test'); p.locator('#sig').click(); p.get_by_text('Jo Pâtisserie').wait_for()
+
+@test('C1 · Fausse commande avant la mise en ligne : perdue = on répare, arrivée = on publie')
+def _(p, S):
+    S.en_ligne, S.html = False, PERD; ouvre(p, 'p/' + PID); p.locator('#valider').click(); p.locator('#repare').wait_for(timeout=15000); assert not fait(S, 'publier'), 'mis en ligne quand même'
+    p.locator('[data-r=ia]').click(); p.get_by_text("C'est réparé").wait_for(timeout=20000); assert any(x[1] == 'corriger' and any('Imagine.envoyer' in e for e in x[2]['erreurs']) for x in S.appels), "l'IA n'a pas la consigne"
+    S.html = BON; p.locator('#valider').click(); p.get_by_text('elle vous arrive bien').wait_for(timeout=15000); p.wait_for_timeout(500); assert fait(S, 'publier'), 'pas mis en ligne'
+@test('C2 · La règle du téléphone et celle du serveur disent la même chose')
+def _(p, S):
+    import re
+    lis = lambda f, d, z: re.sub(r'\s+', '', re.search(d + r'([\s\S]*?)' + z, open(os.path.join(RACINE, f), encoding='utf8').read()).group(1))
+    assert lis('outils.js', r'envoisManquants = function \(html\) \{', r'\n  \};') == lis('supabase/functions/publier/envois.ts', r'string \| null \{', r'\n\}'), 'les deux règles sont différentes'
 
 rates = 0
 with sync_playwright() as pw:

@@ -2,6 +2,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import { connexion, envoyer, pourClient, pourLimite, pourPatron, pourSignalement, pret, retrouver } from "./courriel.ts";
 import { remplaceTexte } from "./texte.ts";
 import { epuise, vieDe } from "./vie.ts";
+import { envoisManquants } from "./envois.ts";
 import { alerte, type Controle, controle } from "./prix.ts";
 import { type Creneau, lisCreneau, occupes, qui, zone } from "./agenda.ts";
 
@@ -379,7 +380,8 @@ Deno.serve(async (req) => {
       if (!user) { const { data } = await db.from("reglages").select("valeur").eq("cle", "tarif").single(); return json({ connecte: false, tarif: data?.valeur }); }
       const { data, error } = await db.rpc("droits", { p_user: user.id, p_project: UUID.test(b.id ?? "") ? b.id : null });
       if (error) throw error;
-      return json({ connecte: true, ...data });
+      const { data: p } = UUID.test(b.id ?? "") ? await db.from("projects").select("sans_envoi").eq("id", b.id).eq("owner", user.id).maybeSingle() : { data: null };
+      return json({ connecte: true, ...data, sans_envoi: !!p?.sans_envoi });
     }
 
     if (b.action === "mes_projets") {
@@ -463,7 +465,7 @@ Deno.serve(async (req) => {
 
     if (b.action === "publier" || b.action === "retirer") {
       if (!UUID.test(b.id)) return json({ erreur: "Projet introuvable." }, 404);
-      const { data: p } = await db.from("projects").select("id,edit_token,html,title,status,slug,suspendu,owner,travail,actif_jusqua,fuseau").eq("id", b.id).maybeSingle();
+      const { data: p } = await db.from("projects").select("id,edit_token,html,title,status,slug,suspendu,owner,travail,actif_jusqua,fuseau,sans_envoi").eq("id", b.id).maybeSingle();
       if (!p || p.edit_token !== b.token) return json({ erreur: "Projet introuvable." }, 404);
       if (b.action === "retirer") {
         await db.from("projects").update({ publie_html: null, publie_le: null }).eq("id", p.id);
@@ -476,6 +478,9 @@ Deno.serve(async (req) => {
       if (p.travail) return json({ erreur: "Un changement est en cours. Attendez qu'il soit fini." }, 409);
       const slug = String(b.slug || p.slug || "").toLowerCase();
       if (!/^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/.test(slug)) return json({ erreur: "L'adresse doit faire 3 à 40 caractères : lettres sans accent, chiffres et tirets." }, 400);
+      // Avant de payer ou de mettre en ligne : les commandes doivent arriver au commerçant
+      if (b.sans_envoi === true && user.id === p.owner) await db.from("projects").update({ sans_envoi: true }).eq("id", p.id).throwOnError();
+      else if (!p.sans_envoi) { const m = envoisManquants(p.html); if (m) return json({ erreur: m, reparer: true }, 409); }
       // L'heure du commerce est celle du téléphone du propriétaire, notée une seule fois
       if (!p.fuseau && b.fuseau) await db.from("projects").update({ fuseau: zone(b.fuseau) }).eq("id", p.id);
       // Mise en ligne réservée aux projets payés (l'administrateur publie gratuitement)

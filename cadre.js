@@ -31,8 +31,9 @@
       if (c) c.scrollIntoView({ behavior: "smooth" }); else if (!id || id === "top") scrollTo({ top: 0, behavior: "smooth" });
     });
     // Fonctions offertes au site ; le travail est fait par la page Imagine qui l'entoure (voir outils.js)
-    let n = 0, auto = null; const attente = {};
+    let n = 0, auto = null, partis = 0; const attente = {};
     const demande = (nom, args, delai) => new Promise((ok, non) => {
+      if (nom === "envoyer" || nom === "ajouter") partis++;
       const id = ++n; attente[id] = [ok, non];
       let a = {}; try { a = JSON.parse(JSON.stringify(args || {})); } catch (e) {}
       parent.postMessage({ imagine: "demande", id, nom, args: a }, "*");
@@ -219,6 +220,38 @@
     if (controle) {
       let touche = "";
       const dit = (t) => parent.postMessage({ imagine: "souci", t }, "*");
+      /* Fausse commande : remplit chaque formulaire qui demande un téléphone ou un e-mail, l'envoie, et regarde si quelque chose part vraiment.
+         « Merci, c'est envoyé » alors que rien n'est parti = commande perdue. */
+      const arrives = [], perdus = [], essayes = new Set(), voit = (x) => x.offsetParent !== null;
+      const remplit = (x) => {
+        if (x.disabled || x.readOnly || !voit(x)) return;
+        const nom = ((x.labels && x.labels[0] && x.labels[0].textContent) || "") + " " + (x.placeholder || "") + " " + x.name + " " + x.id, plus = (j) => new Date(Date.now() + j * 864e5).toISOString().slice(0, 10);
+        if (x.type === "checkbox") { if (x.required && !x.checked) x.click(); return; }
+        if (x.type === "radio") { const g = [...(x.form || document).querySelectorAll("input[type=radio]")].filter((y) => y.name === x.name); if (!g.some((y) => y.checked)) x.click(); return; }
+        if (/^(submit|button|reset|image|file|hidden|password|search)$/.test(x.type) || x.tagName === "BUTTON" || x.value && x.type !== "text") return;
+        if (x.tagName === "SELECT") { const o = [...x.options].find((y) => y.value && !y.disabled); if (o) x.value = o.value; }
+        else if (!x.value) {
+          let v = x.type === "email" || /mail/i.test(nom) ? "essai@imagine.test" : x.type === "tel" || /t[ée]l|portable|mobile/i.test(nom) ? "0612345678" : x.type === "date" ? plus(4) : x.type === "time" ? "10:30" : x.type === "datetime-local" ? plus(4) + "T10:30" : x.type === "number" ? String(x.min || 1) : /postal|\bcp\b/i.test(nom) ? "69002" : /ville/i.test(nom) ? "Lyon" : /adresse|rue/i.test(nom) ? "1 rue de l'Essai" : /nom/i.test(nom) ? "Essai Imagine" : "Essai automatique";
+          if (x.type === "date" && x.min && v < x.min) v = x.min;
+          if (x.maxLength > 0) v = v.slice(0, x.maxLength); x.value = v;
+        }
+        x.dispatchEvent(new Event("input", { bubbles: true })); x.dispatchEvent(new Event("change", { bubbles: true }));
+      };
+      const formulaires = async () => {
+        for (const f of [...document.forms]) {
+          const cle = f.id || f.outerHTML.slice(0, 200); if (essayes.has(cle) || essayes.size > 8 || !voit(f) || f.getAttribute("role") === "search" || ![...f.elements].some((x) => /^(tel|email)$/.test(x.type) && voit(x))) continue;
+          essayes.add(cle); const b = f.querySelector("button[type=submit],button:not([type]),input[type=submit]"), titre = ((b && (b.textContent || b.value)) || "Envoyer").replace(/\s+/g, " ").trim().slice(0, 50); touche = " en envoyant le formulaire « " + titre + " »";
+          for (const x of [...f.elements]) try { remplit(x); } catch (e) {}
+          if (!f.noValidate && !f.checkValidity()) continue;
+          const avant = new Set(document.body.innerText.split("\n").map((t) => t.trim())), p0 = partis; try { f.requestSubmit(b && b.type === "submit" ? b : undefined); } catch (e) { continue; }
+          for (let i = 0; i < 15 && partis === p0; i++) await new Promise((r) => setTimeout(r, 100));
+          if (partis > p0) { arrives.push(titre); await new Promise((r) => setTimeout(r, 200)); continue; }
+          const neuf = document.body.innerText.split("\n").map((t) => t.trim()).filter((t) => t && !avant.has(t)).join(" ");
+          // Sans aucun appel à Imagine dans le site, un formulaire simple est transmis automatiquement
+          if (branche && /merci|bien (?:re[çc]u|envoy|parti|enregistr)|envoy[ée]e?|enregistr[ée]e?|confirm[ée]e?/i.test(neuf) && !/merci de |veuillez|indiquez|obligatoire|invalide|erreur|r[ée]essayez/i.test(neuf)) { perdus.push(titre); dit("Le formulaire « " + titre + " » dit au client que c'est envoyé, mais rien n'arrive au propriétaire."); }
+          else if (!branche) arrives.push(titre);
+        }
+      };
       window.alert = () => {}; window.confirm = () => true; window.prompt = () => null; window.open = () => null; window.print = () => {};
       addEventListener("error", (e) => {
         if (e.target && e.target !== window) { if (e.target.tagName === "IMG") dit("Image introuvable : " + (e.target.currentSrc || e.target.src).slice(0, 200)); }
@@ -236,10 +269,10 @@
           vus.add(b.id || b.outerHTML.slice(0, 160));
           touche = " en touchant le bouton « " + (b.textContent.trim() || b.getAttribute("aria-label") || b.id || "sans texte").slice(0, 40) + " »" + (b.getAttribute("onclick") ? " (onclick : " + b.getAttribute("onclick").slice(0, 80) + ")" : "");
           try { b.click(); } catch (e) {}
-          await new Promise((r) => setTimeout(r, 90));
+          await new Promise((r) => setTimeout(r, 90)); await formulaires();
         }
-        large();
-        setTimeout(() => parent.postMessage({ imagine: "controle_fini" }, "*"), 600);
+        await formulaires(); large();
+        setTimeout(() => parent.postMessage({ imagine: "controle_fini", arrives, perdus }, "*"), 600);
       }, 1200));
     }
     // Produits épuisés (dits par le commerçant à son employé) : signe « Épuisé » et boutons bloqués, dans n'importe quel site
@@ -275,7 +308,7 @@
     // seulement s'il demande un téléphone ou un e-mail (sinon c'est une liste ou un outil, pas un message).
     addEventListener("submit", (e) => {
       const f = e.target, c = {}; let joignable = false;
-      if (branche || !f || !f.elements || f.getAttribute("role") === "search") return;
+      if (branche || controle || !f || !f.elements || f.getAttribute("role") === "search") return;
       for (const x of f.elements) {
         if (!x.value || x.disabled || /^(password|hidden|file|submit|button|reset|search|image)$/.test(x.type) || x.tagName === "BUTTON") continue;
         if (/^(checkbox|radio)$/.test(x.type) && !x.checked) continue;

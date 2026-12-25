@@ -161,15 +161,31 @@
     };
   };
 
+  /* Même règle que supabase/functions/publier/envois.ts : ce site perdrait-il des commandes ? */
+  window.envoisManquants = function (html) {
+    const coord = /type=\\?["']?(?:tel|email)\b/i.test(html), joint = /Imagine\s*(?:\?\.|\.)\s*envoyer\b/.test(html);
+    if (/ceci est une d[ée]monstration|paiement simul[ée]|commande simul[ée]e|aucune commande r[ée]elle/i.test(html)) return "Ce site dit à vos clients que c'est une démonstration.";
+    if (joint) return null;
+    if (/(?:finaliser|confirmer|valider|passer) (?:la |ma |votre )?commande/i.test(html) || coord && /panier|cr[ée]neau/i.test(html)) return "Les commandes de ce site ne vous arriveraient pas en entier.";
+    return coord && !/<form\b/i.test(html) ? "Les demandes de ce site ne vous arriveraient pas." : null;
+  };
+  // Ce que l'IA doit faire pour réparer
+  window.GUIDE_ENVOI = [
+    "Chaque commande, réservation, devis, inscription ou message doit partir avec await window.Imagine.envoyer(type, champs). type : 'commande', 'reservation', 'devis', 'inscription' ou 'contact'. champs : textes simples, avec Nom et Téléphone ou E-mail.",
+    "Pour une commande, champs contient aussi Articles (une ligne « 2 × Nom exact – 10 € » par produit, avec la taille ou l'option) et Total, frais de livraison compris.",
+    "Le message de réussite s'affiche et le panier se vide seulement après le await. Dans le catch : un message d'erreur qui invite à réessayer, sans rien effacer.",
+    "Enlève toute mention de démonstration ou de paiement simulé. Écris « demande envoyée » : c'est le propriétaire qui confirme.",
+  ];
+
   /* Contrôle automatique : ouvre le site dans un cadre invisible, touche ses boutons et note les erreurs. */
   window.controler = function (html) {
     return new Promise((ok) => {
-      const f = document.createElement("iframe"), e = new Set();
+      const f = document.createElement("iframe"), e = new Set(), m = envoisManquants(html), bilan = { arrives: [], perdus: [] }; if (m) { e.add(m); bilan.perdus.push(m); }
       f.title = "Contrôle"; f.setAttribute("aria-hidden", "true"); f.tabIndex = -1;
       f.style.cssText = "position:fixed;left:0;top:0;width:390px;height:800px;opacity:.01;pointer-events:none;z-index:-1;border:0";
-      const fin = () => { removeEventListener("message", ec); clearTimeout(t); f.remove(); ok([...e].slice(0, 12)); };
-      const ec = (m) => { if (m.source !== f.contentWindow || !m.data) return; if (m.data.imagine === "souci") e.add(String(m.data.t).slice(0, 300)); if (m.data.imagine === "controle_fini") fin(); };
-      const t = setTimeout(fin, 15000);
+      const fin = () => { removeEventListener("message", ec); clearTimeout(t); f.remove(); ok(Object.assign([...e].slice(0, 12), bilan)); };
+      const ec = (m) => { if (m.source !== f.contentWindow || !m.data) return; if (m.data.imagine === "souci") e.add(String(m.data.t).slice(0, 300)); if (m.data.imagine === "controle_fini") { bilan.arrives.push(...(m.data.arrives || [])); bilan.perdus.push(...(m.data.perdus || [])); fin(); } };
+      const t = setTimeout(fin, 30000);
       addEventListener("message", ec); document.body.append(f);
       afficherSite(f, html, "controle", outilsEssai("controle", () => {}), true);
     });

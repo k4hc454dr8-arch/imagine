@@ -194,8 +194,8 @@ nav.bar button[aria-current=page] svg{filter:drop-shadow(0 3px 3px var(--ombre))
   <button type="button" data-go="messages"><span class="ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg><span class="bulle hidden" id="bulle"></span></span>Messages</button>
   <button type="button" data-go="compte"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/></svg>Compte</button>
 </nav>
-<script src="cadre.js?v=11"></script>
-<script src="outils.js?v=12"></script>
+<script src="cadre.js?v=12"></script>
+<script src="outils.js?v=13"></script>
 <script src="styles.js?v=1"></script>
 <script src="legal.js?v=2"></script>
 <script>
@@ -350,7 +350,7 @@ async function synchro() {
 
 const entete = async () => { const j = await jeton(); return { "content-type": "application/json", ...(j ? { authorization: "Bearer " + j } : {}) }; };
 // Erreur venue du serveur, avec ce qu'il faut faire : se connecter ou payer
-function souci(d) { if (d.connexion) store.set("imagine_session", null); const e = new Error(d.erreur); e.final = true; e.connexion = d.connexion; e.payer = d.payer; e.champ = d.champ; return e; }
+function souci(d) { if (d.connexion) store.set("imagine_session", null); const e = new Error(d.erreur); e.final = true; e.connexion = d.connexion; e.payer = d.payer; e.reparer = d.reparer; e.champ = d.champ; return e; }
 const connecte = () => !!store.get("imagine_session", null);
 const euros = (c) => (c / 100).toLocaleString("fr-FR", { minimumFractionDigits: c % 100 ? 2 : 0 }) + " €";
 const TARIF = { mise_en_ligne: 3500, mois: 500, jours_inclus: 30 };
@@ -708,7 +708,7 @@ function ecranConstruction(idee, modif, reprise) {
         soucis = await controler(p.html);
         if (!soucis.length || essai === 2) break;
         if ($("#reste")) $("#reste").textContent = "Un détail à corriger, je m'en occupe…";
-        try { const c = await appelIA({ action: "corriger", id: fin.id, token: fin.token, erreurs: soucis }, 130000); if (!c.ok) break; p = await voir(fin.id); } catch { break; }
+        try { const c = await appelIA({ action: "corriger", id: fin.id, token: fin.token, erreurs: soucis.perdus.length ? [...soucis.slice(0, 8), ...GUIDE_ENVOI] : soucis }, 130000); if (!c.ok) break; p = await voir(fin.id); } catch { break; }
       }
       if (soucis.length) avertir[fin.id] = soucis;
       await noteChoix(fin.id, fin.token, idee, modif);
@@ -1226,6 +1226,29 @@ function blocEnLigne(p, moi, info) {
     try { fini(await publier({ id: p.id, token: moi.token, ...corps })); }
     catch (e) { if (e.connexion) return ecranConnexion("p/" + p.id); b.disabled = false; b.textContent = avant; if (e.payer && surPayer) return surPayer(b); dit(e instanceof TypeError ? "Connexion impossible, réessayez." : e.message); }
   };
+  /* Fausse commande avant la mise en ligne : si elle n'arrive pas, on répare au lieu de vendre un site qui perd des clients */
+  const essaie = async (b, suite) => {
+    const mot0 = b.textContent; b.disabled = true; b.textContent = "Je passe une commande d'essai…"; dit(""); $("#repare")?.remove();
+    const [s, dr] = await Promise.all([controler(p.html || "").catch(() => null), publier({ action: "droits", id: p.id }).catch(() => ({}))]); if (!b.isConnected) return; b.disabled = false; b.textContent = mot0;
+    if (s?.perdus.length && !dr.sans_envoi) return repare(b, s.perdus, suite);
+    if (s?.arrives.length) toast("✓ Demande d'essai : elle vous arrive bien.");
+    suite(false);
+  };
+  const repare = (b, perdus, suite) => {
+    $("#repare")?.remove(); const c = document.createElement("div"); c.id = "repare"; c.className = "card"; c.setAttribute("role", "alert");
+    const sur = perdus.map((x) => / /.test(x) && /[.]$/.test(x) ? x : `Le bouton « ${x} » dit au client que c'est envoyé, mais rien ne vous arrive.`);
+    c.innerHTML = `<b>⚠️ Attendez avant de le mettre en ligne</b><p style="margin:6px 0;font-size:15px;line-height:1.45">${sur.map(esc).join("<br>")}</p><button type="button" class="go" data-r="ia">Réparer avec l'IA · offert</button><button type="button" class="link" data-r="non">Mon ${mot} n'a pas besoin de recevoir de demandes</button>`;
+    b.before(c); c.scrollIntoView({ block: "center", behavior: "smooth" });
+    c.onclick = async (e) => {
+      const x = e.target.closest("[data-r]"); if (!x) return; if (x.dataset.r === "non") { c.remove(); return suite(true); }
+      c.querySelectorAll("button").forEach((y) => (y.disabled = true)); x.textContent = "Je répare… environ 1 minute";
+      const r = await appelIA({ action: "corriger", id: p.id, token: moi.token, erreurs: [...sur, ...GUIDE_ENVOI] }, 130000).catch(() => ({ erreur: "Connexion coupée. Réessayez." }));
+      if (!c.isConnected) return; const n = r.ok ? await voir(p.id).catch(() => null) : null, s = n ? await controler(n.html) : null;
+      if (s && !s.perdus.length) { toast("✓ C'est réparé. Regardez votre " + mot + ", puis mettez-le en ligne."); return ecranApercu(p.id); }
+      c.querySelectorAll("button").forEach((y) => (y.disabled = false)); x.textContent = "Réparer avec l'IA · offert";
+      dit(r.erreur || "La réparation n'est pas complète. Réessayez, ou demandez dans la discussion que les commandes vous arrivent."); if (n) { p.html = n.html; p.updated_at = n.updated_at; }
+    };
+  };
   if (!p.publie_le) {
     z.innerHTML = `
     <label class="lab" for="adr">Adresse de votre ${p.kind === "appli" ? "app" : "site"}</label>
@@ -1250,7 +1273,7 @@ function blocEnLigne(p, moi, info) {
       try { const d = await caisse({ action: "payer", id: p.id }); if (d.url) { location.href = d.url; return; } ecranApercu(p.id); }
       catch (e) { if (e.connexion) return ecranConnexion("p/" + p.id); b.disabled = false; b.textContent = "Mettre en ligne"; dit(e.final ? e.message : "Connexion impossible, réessayez."); }
     };
-    $("#valider").onclick = () => agir($("#valider"), "Mise en ligne…", { action: "publier", slug: enAdresse($("#adr").value), fuseau: Intl.DateTimeFormat().resolvedOptions().timeZone }, (d) => { blocEnLigne({ ...p, slug: d.slug, publie_le: d.publie_le }, moi, `Votre ${mot} est en ligne !`); $("#parcours")?.scrollIntoView({ block: "center", behavior: "smooth" }); }, payer);
+    $("#valider").onclick = () => essaie($("#valider"), (sans) => agir($("#valider"), "Mise en ligne…", { action: "publier", ...(sans ? { sans_envoi: true } : {}), slug: enAdresse($("#adr").value), fuseau: Intl.DateTimeFormat().resolvedOptions().timeZone }, (d) => { blocEnLigne({ ...p, slug: d.slug, publie_le: d.publie_le }, moi, `Votre ${mot} est en ligne !`); $("#parcours")?.scrollIntoView({ block: "center", behavior: "smooth" }); }, payer));
     return;
   }
   let url = lienSite(p.slug); const retard = Date.parse(p.updated_at) > Date.parse(p.publie_le);
@@ -1274,7 +1297,7 @@ function blocEnLigne(p, moi, info) {
   $("#gerer").onclick = async () => { $("#gerer").disabled = true; try { location.href = (await caisse({ action: "gerer", id: p.id })).url; } catch (e) { $("#gerer").disabled = false; dit(e.message); } };
   if (/Imagine\.donnees/.test(p.html)) surveiller(p, moi);
   $("#partage").onclick = () => envoieLe(p, url, $("#partage"));
-  if (retard) $("#maj").onclick = () => agir($("#maj"), "Mise à jour…", { action: "publier" }, (d) => blocEnLigne({ ...p, publie_le: d.publie_le }, moi, `Votre ${mot} est à jour.`));
+  if (retard) $("#maj").onclick = () => essaie($("#maj"), (sans) => agir($("#maj"), "Mise à jour…", { action: "publier", ...(sans ? { sans_envoi: true } : {}) }, (d) => blocEnLigne({ ...p, publie_le: d.publie_le }, moi, `Votre ${mot} est à jour.`)));
   let sur = false;
   $("#retirer").onclick = () => {
     // Retirer le site n'arrête pas le paiement : la personne choisit en le sachant

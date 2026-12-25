@@ -170,4 +170,14 @@ test("B14 · Les mentions légales du commerçant arrivent sur son site", async 
   vraiQue((await appel("publier", { action: "site", slug: p.slug })).mentions?.nom === "Jo Pâtisserie", "le visiteur doit les recevoir");
 });
 
+test("C1 · Un site qui perd ses commandes ne part pas en ligne", async () => {
+  const u = await personne(), S = (x: string) => `<!doctype html><html><head><title>x</title></head><body>${x}</body></html>`, essai = async (html: string, plus = {}) => { const p = await projet(u, { html: S(html), publie_html: null, publie_le: null }); return [await appel("publier", { action: "publier", id: p.id, token: "t", ...plus }, u), p] as const; };
+  const panier = '<button>Panier</button><form><input type="email"><button>Confirmer la commande</button></form>';
+  let [r, p] = await essai(panier); vraiQue(r.statut === 409 && r.reparer, "un panier qui n'envoie rien doit être arrêté", r); vraiQue(!(await sql`select publie_html h from projects where id = ${p.id}`)[0].h, "rien ne doit être en ligne");
+  [r] = await essai("<p>Ceci est une démonstration</p>" + panier + "<script>Imagine.envoyer()</script>"); vraiQue(r.reparer, "une démonstration doit être arrêtée");
+  [r] = await essai('<input type="tel"><button onclick="ok()">Envoyer</button>'); vraiQue(r.reparer, "un bouton sans formulaire doit être arrêté");
+  for (const h of [panier + "<script>await window.Imagine.envoyer('commande',{})</script>", '<form><input type="email"><button>Écrire</button></form>', "<h1>Mes photos</h1>"]) { [r] = await essai(h); vraiQue(r.ok, "un bon site doit passer : " + h.slice(0, 60), r); }
+  [r, p] = await essai(panier, { sans_envoi: true }); vraiQue(r.ok, "le propriétaire peut dire qu'il n'en a pas besoin", r); vraiQue((await appel("publier", { action: "publier", id: p.id, token: "t" }, u)).ok, "et on ne lui redemande pas");
+});
+
 Deno.test("Fermeture de la base d'essai", { sanitizeOps: false, sanitizeResources: false }, () => sql.end());
