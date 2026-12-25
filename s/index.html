@@ -4,13 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
 <title>Imagine</title>
 <style>
 *{box-sizing:border-box}html,body{margin:0;height:100%}
 body{display:flex;flex-direction:column;height:100dvh;background:#fff;color:#2a1f17;font:16px/1.5 system-ui,sans-serif}
 iframe{flex:1;width:100%;border:0;min-height:0}
 footer{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:0 14px max(0px,env(safe-area-inset-bottom));font-size:13px;background:#fdf1e0;border-top:1px solid #efcfa6}
-footer a,footer button{color:#6b5847;background:none;border:0;font:inherit;padding:8px 0;min-height:36px;text-decoration:none;cursor:pointer}
+footer a,footer button{white-space:nowrap;color:#6b5847;background:none;border:0;font:inherit;padding:8px 0;min-height:36px;text-decoration:none;cursor:pointer}
 #info{position:fixed;left:16px;right:16px;bottom:calc(52px + env(safe-area-inset-bottom));margin:0 auto;max-width:420px;padding:12px 16px;border-radius:14px;background:#2a1f17;color:#fff;text-align:center;font-size:15px;box-shadow:0 8px 24px #0004}
 #msg{margin:auto;padding:24px;text-align:center;max-width:420px}
 dialog{border:0;border-radius:20px;padding:22px;width:min(92vw,400px);color:inherit}dialog::backdrop{background:rgba(30,20,10,.5)}
@@ -27,7 +29,8 @@ body{padding-top:env(safe-area-inset-top)}footer #mes{background:linear-gradient
 <p id="msg" role="status">Chargement…</p>
 <iframe id="f" hidden title="Site"></iframe>
 <p id="info" role="status" hidden></p>
-<footer><a href="../" id="cree">Créé avec Imagine</a><button type="button" id="mes" hidden>💬 Mes commandes<i id="nb" hidden></i></button><button type="button" id="sig" hidden>Signaler</button></footer>
+<footer><a href="../" id="cree">Créé avec Imagine</a><button type="button" id="inst" hidden>📲 Installer</button><button type="button" id="mes" hidden>💬 Mes commandes<i id="nb" hidden></i></button><button type="button" id="sig" hidden>Signaler</button></footer>
+<dialog id="di" aria-labelledby="dit"><h2 id="dit">Ajouter à l'écran d'accueil</h2><p id="din" style="margin:0 0 6px"></p><ol id="dio" style="margin:0;padding-left:22px;line-height:1.7"></ol><form method="dialog" class="b"><button class="ok">C'est compris</button></form></dialog>
 <dialog id="d"><form method="dialog"><h2>Signaler ce site</h2><label for="m">Quel est le problème ? (arnaque, contenu illégal, copie…)</label><textarea id="m" rows="4" maxlength="1000"></textarea><p id="r" role="status"></p><div class="b"><button value="non">Fermer</button><button type="button" class="ok" id="env">Envoyer</button></div></form></dialog>
 <dialog id="dm" aria-labelledby="dmt"><header><h2 id="dmt">Mes commandes et messages</h2><button type="button" id="dmx" aria-label="Fermer">✕</button></header><nav id="dml" hidden></nav><div id="dmc"></div><form id="dmf"><textarea id="dmi" rows="1" maxlength="1000" placeholder="Votre message" aria-label="Votre message"></textarea><button class="ok">Envoyer</button></form><p id="dme" role="alert"></p><form id="dmr" hidden><p style="margin:0">Vous avez déjà commandé ou écrit ici ? Indiquez l'<b>e-mail</b> donné à ce moment-là : vous recevrez le lien de votre discussion.</p><input id="dmm" type="email" autocomplete="email" placeholder="vous@exemple.fr" aria-label="Votre e-mail"><button class="ok">Retrouver mes commandes</button><p id="dmo" role="status"></p></form><p class="pt" id="dmp">Discussion gardée sur ce téléphone. <button type="button" id="dmk">Copier mon lien privé</button></p></dialog>
 <script src="../cadre.js?v=9"></script>
@@ -48,11 +51,23 @@ const appel = (b) => fetch(API, { method: "POST", headers: { "content-type": "ap
 (slug ? appel({ action: "site", slug }) : Promise.resolve({ erreur: "Adresse incomplète." })).then((j) => {
   if (j.erreur) { $("msg").textContent = j.erreur; return; }
   $("mes").hidden = !cles.length && !/envoyer\s*\(|type=["']?(tel|email)/.test(j.html); document.title = j.titre || "Site"; $("f").title = document.title;
-  $("msg").remove(); $("f").hidden = false; $("sig").hidden = false;
+  installer(j); $("msg").remove(); $("f").hidden = false; $("sig").hidden = false;
   afficherSite($("f"), j.html, "site_" + slug, outilsReels(BASE, slug, j.titre, info, garder)); majVie($("f"), j.vie); suivre();
   const vie = async () => { try { majVie($("f"), await appel({ action: "vie", slug })); } catch (e) {} };
   setInterval(() => { if (!document.hidden) vie(); }, 300000); document.addEventListener("visibilitychange", () => { if (!document.hidden) vie(); });
 }).catch(() => { $("msg").textContent = "Impossible de charger le site. Vérifiez votre connexion."; });
+/* Une app s'ajoute à l'écran d'accueil avec son nom et sa propre icône */
+function installer(j) {
+  const nom = (j.titre || "Mon app").split(/ [–|·:-] /)[0].slice(0, 24), m = document.createElement("meta"); m.name = "apple-mobile-web-app-title"; m.content = nom; document.head.append(m);
+  try {
+    const c = document.createElement("canvas"), x = c.getContext("2d"), t = (j.html.match(/["']theme-color["'][^>]*content=["'](#[0-9a-f]{6})/i) || j.html.match(/--(?:principal|accent|primary|primaire)\s*:\s*(#[0-9a-f]{6})/i) || [])[1] || "#cb470a", n = parseInt(t.slice(1), 16);
+    c.width = c.height = 180; x.fillStyle = t; x.fillRect(0, 0, 180, 180); x.fillStyle = (n >> 16) * .3 + (n >> 8 & 255) * .59 + (n & 255) * .11 > 160 ? "#1d1d1f" : "#fff"; x.font = "700 104px system-ui,sans-serif"; x.textAlign = "center"; x.textBaseline = "middle"; x.fillText([...nom][0].toUpperCase(), 90, 97);
+    const l = document.createElement("link"); l.rel = "apple-touch-icon"; l.href = c.toDataURL("image/png"); document.head.append(l);
+  } catch (e) {}
+  if (!j.appli || navigator.standalone || matchMedia("(display-mode: standalone)").matches) return;
+  const ap = /android/i.test(navigator.userAgent); $("inst").hidden = false; $("cree").textContent = "Imagine";
+  $("inst").onclick = () => { $("din").textContent = "« " + nom + " » s'ouvrira comme une app, sans rien télécharger."; $("dio").innerHTML = (ap ? ["Touchez les trois points de Chrome", "Choisissez « Ajouter à l'écran d'accueil »", "Touchez « Ajouter »"] : ["Dans Safari, touchez Partager (le carré avec une flèche)", "Choisissez « Sur l'écran d'accueil »", "Touchez « Ajouter »"]).map((x) => "<li>" + x + "</li>").join(""); $("di").showModal(); };
+}
 /* Discussion privée entre le client et le propriétaire : la clé reste sur ce téléphone */
 const KS = "imagine_suivi_" + slug, net = (t) => String(t ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 let cles = []; try { cles = JSON.parse(localStorage.getItem(KS)) || []; } catch (e) {}

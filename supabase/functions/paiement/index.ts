@@ -87,7 +87,7 @@ Deno.serve(async (req) => {
     }
 
     if (!UUID.test(b.id ?? "")) return json({ erreur: "Projet introuvable." }, 404);
-    const { data: p } = await db.from("projects").select("id,title,html,slug,owner,suspendu,abonnement,actif_jusqua").eq("id", b.id).eq("owner", user.id).maybeSingle();
+    const { data: p } = await db.from("projects").select("id,kind,title,html,slug,owner,suspendu,abonnement,actif_jusqua").eq("id", b.id).eq("owner", user.id).maybeSingle();
     if (!p) return json({ erreur: "Projet introuvable." }, 404);
     const { data: c } = await db.from("clients").select("stripe_client").eq("user_id", user.id).maybeSingle();
 
@@ -105,12 +105,12 @@ Deno.serve(async (req) => {
         await db.from("clients").upsert({ user_id: user.id, stripe_client: sc });
       }
       await webhook();
-      const deja = !!p.abonnement; // un ancien client qui revient ne repaie pas la mise en ligne
+      const mot = p.kind === "appli" ? "app" : "site", deja = !!p.abonnement; // un ancien client qui revient ne repaie pas la mise en ligne
       const s = await stripe("checkout/sessions", {
         mode: "subscription", customer: sc, client_reference_id: user.id, locale: "fr", metadata: { projet: p.id },
         line_items: [
-          { quantity: 1, price_data: { currency: "eur", unit_amount: t.mois, recurring: { interval: "month" }, product_data: { name: "Imagine · votre site en ligne (par mois)" } } },
-          ...(deja ? [] : [{ quantity: 1, price_data: { currency: "eur", unit_amount: t.mise_en_ligne, product_data: { name: "Imagine · mise en ligne de votre site" } } }]),
+          { quantity: 1, price_data: { currency: "eur", unit_amount: t.mois, recurring: { interval: "month" }, product_data: { name: `Imagine · votre ${mot} en ligne (par mois)` } } },
+          ...(deja ? [] : [{ quantity: 1, price_data: { currency: "eur", unit_amount: t.mise_en_ligne, product_data: { name: `Imagine · mise en ligne de votre ${mot}` } } }]),
         ],
         subscription_data: { metadata: { projet: p.id }, ...(deja ? {} : { trial_period_days: t.jours_inclus }) },
         success_url: APPLI + "?paiement={CHECKOUT_SESSION_ID}", cancel_url: APPLI + "?projet=" + p.id,

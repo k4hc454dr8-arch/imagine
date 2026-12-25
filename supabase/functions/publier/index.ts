@@ -97,11 +97,11 @@ Deno.serve(async (req) => {
 
     // Un visiteur ouvre un site
     if (b.action === "site") {
-      const { data } = await db.from("projects").select("id,publie_html,publie_titre,suspendu,actif_jusqua").eq("slug", String(b.slug || "")).maybeSingle();
+      const { data } = await db.from("projects").select("id,kind,publie_html,publie_titre,suspendu,actif_jusqua").eq("slug", String(b.slug || "")).maybeSingle();
       if (!data?.publie_html) return json({ erreur: "Ce site n'existe pas ou n'est plus en ligne." }, 404);
       if (data.suspendu) return json({ erreur: "Ce site a été suspendu." }, 403);
       if (!(Date.parse(data.actif_jusqua) > Date.now())) return json({ erreur: "Ce site est en pause." }, 403);
-      return json({ html: data.publie_html, titre: data.publie_titre, vie: await vieDe(db, data.id) });
+      return json({ html: data.publie_html, titre: data.publie_titre, appli: data.kind === "appli", vie: await vieDe(db, data.id) });
     }
 
     // Le site déjà ouvert vérifie de temps en temps s'il y a une annonce ou une rupture

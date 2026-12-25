@@ -84,12 +84,14 @@ function proposition(j: any) {
   return { titre: court(j.titre, 80), type: appli ? "appli" : "site", clients: j.clients === true, nom: court(j.nom, 50), phrase: court(j.phrase, 140), projet, style, suppositions: sup };
 }
 // Une idée écrite → un seul projet complet. Un métier → trois directions. Dans les deux cas l'IA devine, elle ne demande rien.
-async function deviner(b: { idee?: string; metier?: string; vus?: unknown }) {
+async function deviner(b: { idee?: string; metier?: string; vus?: unknown; type?: string }) {
+  // La personne a touché « Créer mon site » ou « Créer mon app » : ce choix ne se discute pas
+  const type = b.type === "appli" || b.type === "site" ? b.type : "", impose = type ? `\nLa personne a choisi : ${type === "appli" ? "une APPLI (un outil qu'on ouvre souvent, avec ses écrans et ses onglets, pas une page de présentation)" : "un SITE"}. type vaut toujours "${type}".` : "";
   const metier = court(b.metier, 120), idee = String(b.idee ?? "").trim().slice(0, 4000), n = metier ? 3 : 1, vus = liste(b.vus, 12, 160);
   const { texte } = await claude((await consigne("idee")).replace("{POLICES}", POLICES.join(", ")), metier
-    ? `MÉTIER touché par la personne : ${metier}\n${vus.length ? `Directions déjà montrées, propose autre chose :\n- ${vus.join("\n- ")}\n` : ""}Donne TROIS propositions.`
-    : `IDÉE écrite par la personne :\n${idee}\n\nDonne UNE SEULE proposition.`, metier ? 12000 : 6000, 110000, null);
-  const l = (Array.isArray(objetJson(texte).propositions) ? objetJson(texte).propositions : []).slice(0, n).map(proposition).filter(Boolean);
+    ? `MÉTIER touché par la personne : ${metier}\n${vus.length ? `Directions déjà montrées, propose autre chose :\n- ${vus.join("\n- ")}\n` : ""}Donne TROIS propositions.${impose}`
+    : `IDÉE écrite par la personne :\n${idee}\n\nDonne UNE SEULE proposition.${impose}`, metier ? 12000 : 6000, 110000, null);
+  const l = (Array.isArray(objetJson(texte).propositions) ? objetJson(texte).propositions : []).slice(0, n).map((j: Record<string, unknown>) => proposition(type ? { ...j, type } : j)).filter(Boolean);
   if (l.length < n) throw new Error("propositions illisibles : " + texte.slice(0, 200));
   return l;
 }
