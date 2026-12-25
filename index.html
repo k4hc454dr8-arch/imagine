@@ -1490,6 +1490,7 @@ async function ecranReglages(page) {
     <a class="card moi" href="#compte/profil"><span class="visu">${rond(p)}</span><span class="rt"><b>${esc(p.nom || "Ajoutez votre nom")}</b><small id="mail">${esc(p.email || "…")}</small></span><span class="pill mid">Modifier</span></a>
     <div class="card regs">${ligne("📁", "Mes projets", n ? n + (n > 1 ? " projets" : " projet") : "", 'data-va="projets"')}${ligne("💳", PAGES.abonnements, "", 'data-va="compte/abonnements"')}</div>
     <div class="card regs">${inter("🔔", "E-mails de mes clients", "Un e-mail à chaque commande ou message", "avert")}
+    <label class="reg inter"><span class="ri" aria-hidden="true">❄️</span><span class="rt"><b>Flocons</b><small>Ils tombent sur toutes les pages d'Imagine</small></span><input type="checkbox" role="switch" id="flocons" ${window.neige?.voulue ? "checked" : ""}></label>
     <div class="reg app"><span class="ri" aria-hidden="true">🎨</span><span class="rt"><b>Apparence</b><span class="chips">${ORDER.map((t) => `<button type="button" class="chip" data-t="${t}" aria-pressed="${theme === t}">${NAMES[t]}</button>`).join("")}</span></span></div></div>
     <div class="card regs">${enAppli ? "" : ligne("📱", "Connecter l'appli de l'écran d'accueil", "Affiche un code à recopier", 'id="voircode"')}<div id="capp"></div>${ligne("🔒", "Déconnecter mes autres appareils", "Celui-ci reste connecté", 'id="autres"')}</div>
     <div class="card regs">${ligne("💬", PAGES.aide, "Une question ou un souci", 'data-va="compte/aide"')}${ligne("🛡️", PAGES.donnees, "Copie, suppression", 'data-va="compte/donnees"')}</div>
@@ -1497,6 +1498,7 @@ async function ecranReglages(page) {
     <p class="lab hidden" id="cmsg" role="status" style="margin:16px 20px 0"></p><div class="foot"><button class="pill" id="sortir" type="button" style="width:100%;justify-content:center">Se déconnecter</button></div>`;
     zone.querySelectorAll("[data-va]").forEach((b) => b.onclick = () => (location.hash = "#" + b.dataset.va));
     zone.querySelectorAll("[data-t]").forEach((b) => b.onclick = () => { theme = b.dataset.t; store.set("imagine_theme", theme); applyTheme(); });
+    $("#flocons").onchange = (e) => window.neige?.change(e.target.checked);
     $("#avert").onchange = (e) => { const o = e.target.checked; agit(e.target, async () => { try { p = retiens(await compte({ action: "enregistrer", avertir: o })); toast(o ? "Vous recevrez un e-mail à chaque demande." : "Vous ne recevrez plus d'e-mails."); } catch (x) { e.target.checked = !o; throw x; } }); };
     const code = () => { $("#capp").className = "codeici"; montreCode($("#capp")); $("#capp").scrollIntoView({ block: "center", behavior: "smooth" }); };
     if ($("#voircode")) $("#voircode").onclick = code; if (venuDuLien && !enAppli) { venuDuLien = false; code(); }
@@ -1613,5 +1615,6 @@ if (session) retourPaiement(); else if (enCours && Date.now() - enCours.date < 8
 else if (avis) ecranCompte(avis);
 else { if (enAppli && attenteCode()) history.replaceState(null, "", location.pathname + "#compte"); route(); setTimeout(nouvelleVersion, 800); }
 </script>
+<script src="neige.js?v=1"></script>
 </body>
 </html>
