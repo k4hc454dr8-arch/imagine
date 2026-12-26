@@ -13,8 +13,10 @@ def droits(quoi, acl, mot):
     o = [f'revoke all on {quoi} from public, anon, authenticated, service_role;']
     return o + [f'grant {mot} on {quoi} to {r};' for r in ('anon', 'authenticated', 'service_role') if '{' + r + '=' in (acl or '') or ',' + r + '=' in (acl or '')]
 o = ["begin; set client_min_messages=warning; set timezone='UTC'; set check_function_bodies=off; create role anon nologin; create role authenticated nologin; create role service_role nologin bypassrls; create schema auth; create schema extensions; create schema cron; create schema net; create schema minimalin; create extension btree_gist schema extensions; create extension pgcrypto schema extensions;",
- "create table auth.users(id uuid primary key, email text, created_at timestamptz, email_confirmed_at timestamptz); create table cron.job(jobid bigint generated always as identity, jobname text, schedule text, command text); create function net.http_post(url text, body jsonb default '{}', headers jsonb default '{}', timeout_milliseconds int default 0) returns bigint language sql as 'select 1::bigint';"]
-for u in s['comptes']: o.append(f"insert into auth.users values ({q(u['id'])},{q(u['email'])},{q(u['cree'])},{q(u['confirme']) if u['confirme'] else 'null'});")
+ "create table cron.job(jobid bigint generated always as identity, jobname text, schedule text, command text); create function net.http_post(url text, body jsonb default '{}', headers jsonb default '{}', timeout_milliseconds int default 0) returns bigint language sql as 'select 1::bigint';"]
+for t, l, forme in (('users', s['comptes'], s['comptes_forme']), ('identities', s['identites'], s['identites_forme'])):
+    o.append(f"create table auth.{t}({forme}, primary key (id));")
+    for u in l or []: o.append(f"do $c$ declare c text; begin select string_agg(quote_ident(attname),',') into c from pg_attribute where attrelid='auth.{t}'::regclass and attnum>0 and attgenerated=''; execute 'insert into auth.{t}('||c||') select '||c||' from jsonb_populate_record(null::auth.{t}, $1)' using {q(json.dumps(u, ensure_ascii=False))}::jsonb; end $c$;")
 for c in s['taches']: o.append(f"insert into cron.job(jobname,schedule,command) values ({q(c['nom'])},{q(c['quand'])},{q(c['commande'])});")
 o.append('set search_path=public,extensions;')
 o += [f"create sequence {x['nom']};" for x in s['series'] if x['libre']] + [t['ddl'] + ';' for t in s['tables']]
@@ -29,6 +31,7 @@ psql('\n'.join(o) + '\ncommit;'); mauvais = 0
 for n, t in d.items():
     r = psql(f"set timezone='UTC'; select count(*)||' '||md5(coalesce(string_agg(x::text, E'\\n' order by x::text collate \"C\"),'')) from public.{n} x").split()
     if r != [str(t['n']), t['md5']]: mauvais += 1; print('✗', n)
+c = psql("select (select count(*) from auth.users)||' '||(select count(*) from auth.identities)").split(); mauvais += c != [str(len(s['comptes'] or [])), str(len(s['identites'] or []))]; print(f"{c[0]} comptes et {c[1]} identités, sans mot de passe ni jeton")
 print(f"{len(d)} tables, {mauvais} différente(s) ; Mini Malin : {psql('select count(*) from minimalin.familles').strip()} famille")
 if s.get('fichiers') and os.path.isdir(D + '/fichiers'):
     b = sum(hashlib.md5(open(f"{D}/fichiers/{x['seau']}/{x['nom']}", 'rb').read()).hexdigest() == x['etag'] for x in s['fichiers']); mauvais += b != len(s['fichiers']); print(f"{b} fichiers identiques sur {len(s['fichiers'])}")

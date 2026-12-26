@@ -4,6 +4,8 @@ const env = Deno.env, REST = env.get("TEST_REST")!, SECRET = env.get("TEST_SECRE
 export const SOURCE = env.get("SOURCE") ?? new URL("..", import.meta.url).pathname;
 import postgres from "npm:postgres@3";
 export const sql = postgres(env.get("TEST_DB")!, { onnotice: () => {}, max: 3 });
+// Fait quelque chose en base comme une appli (authenticator) ou comme le service des comptes (supabase_auth_admin), pas comme quelqu'un à la main
+export const parLaPorte = async (role: string, q: string) => { const c = postgres(env.get("TEST_DB")!.replace("postgres@", role + "@"), { onnotice: () => {}, max: 1 }); try { if (role === "authenticator") await c.unsafe("set role service_role"); return await c.unsafe(q); } finally { await c.end(); } };
 const b64 = (x: Uint8Array | string) => btoa(typeof x === "string" ? x : String.fromCharCode(...x)).replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_");
 const tete = b64('{"alg":"HS256","typ":"JWT"}') + "." + b64('{"role":"service_role"}'), k = await crypto.subtle.importKey("raw", new TextEncoder().encode(SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
 const CLE = tete + "." + b64(new Uint8Array(await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(tete))));
@@ -23,6 +25,7 @@ globalThis.fetch = (async (a: string | URL | Request, o?: RequestInit) => {
     const c = u.pathname.slice(9), personne = async (id: string) => /^[0-9a-f-]{36}$/.test(id) ? (await sql`select id, email from auth.users where id = ${id}`)[0] : null;
     if (c === "user") { const p = await personne((r.headers.get("authorization") ?? "").slice(7)); return p ? rep(p) : rep({ msg: "non" }, 401); }
     if (c === "admin/generate_link") return rep({ id: crypto.randomUUID(), email: "x@y.fr", email_otp: "123456", action_link: "https://x.fr", hashed_token: "h", redirect_to: "", verification_type: "magiclink" });
+    if (c.startsWith("admin/users/") && r.method === "DELETE") { await parLaPorte("supabase_auth_admin", `delete from auth.users where id = '${c.slice(12)}'`); return rep({}); }
     if (c.startsWith("admin/users/")) { const p = await personne(c.slice(12)); return p ? rep(p) : rep({ msg: "non" }, 404); }
   }
   if (u.pathname === "/storage/v1/object/move") { const { sourceKey: a, destinationKey: b } = await r.json(); if (faux.panneSeau("MOVE", b) || !fichiers.has(a) || fichiers.has(b)) return rep({ message: "refus" }, 400); fichiers.set(b, fichiers.get(a)!); fichiers.delete(a); return rep({ message: "ok" }); }
@@ -72,7 +75,7 @@ export async function projet(owner: string, plus: Record<string, any> = {}) {
   return (await sql`insert into projects ${sql(p)} returning *`)[0];
 }
 export async function neuf() {
-  await sql`truncate auth.users, projects, journal, envois, signalements, usage_ia, net.appels, melodie_commandes, melodie_taches, melodie_essais, minimalin.familles restart identity cascade`; if ((await sql`select to_regclass('minimalin.effacees') t`)[0].t) await sql`truncate minimalin.effacees`; faux.panneSeau = () => false;
+  await sql`truncate auth.users, projects, journal, envois, signalements, usage_ia, net.appels, melodie_commandes, melodie_taches, melodie_essais, minimalin.familles restart identity cascade`; if ((await sql`select to_regclass('public.effaces') t`)[0].t) await sql`truncate public.effaces`; await sql`truncate storage.objects`; faux.panneSeau = () => false;
   Object.assign(faux, { mails: [], ia: () => "{}", iaRecu: [], stripe: () => ({}), ovh: () => ({}), effaces: [] }); enFond.length = 0;
 }
 export function vraiQue(x: unknown, dit: string, vu?: unknown): asserts x { if (!x) throw new Error(dit + (vu === undefined ? "" : " — reçu : " + JSON.stringify(vu))); }

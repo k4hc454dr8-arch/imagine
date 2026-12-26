@@ -1,8 +1,8 @@
--- RETOUR EN ARRIÈRE de 20261232_copies.sql, APRÈS avoir remis l'ancien programme « sauvegarde ». Aucune famille n'est touchée.
+-- RETOUR EN ARRIÈRE de 20261232_copies.sql, APRÈS avoir remis l'ancien programme « sauvegarde ». Aucun compte ni aucune famille n'est touché.
 select cron.unschedule('sauvegarde-menage') where exists (select 1 from cron.job where jobname = 'sauvegarde-menage');
-drop trigger note_effacee on minimalin.familles; drop trigger note_vidage on minimalin.familles;
-drop function minimalin.note_effacee(), public.familles_effacees(jsonb), public.remettre_lignes(text, jsonb, boolean);
-drop table minimalin.effacees;
+drop trigger note_efface on auth.users; drop trigger note_efface on public.clients; drop trigger note_efface on public.projects; drop trigger note_efface on public.melodie_comptes; drop trigger note_efface on minimalin.familles; drop trigger note_vidage on minimalin.familles;
+drop function public.note_efface(), public.effaces_connus(jsonb), public.comptes_a_copier(text,uuid,integer), public.remettre_lignes(text,jsonb,timestamptz,boolean), public.fichiers_absents(text[]);
+drop table public.effaces;
 create or replace function public.remettre_lignes(p_table text, p_lignes jsonb) returns integer language plpgsql security definer set search_path to 'public' as $f$
 declare c text; x jsonb; n int := 0; k int; s text := case when p_table like 'minimalin.%' then 'minimalin' else 'public' end; t text := replace(p_table, 'minimalin.', '');
 begin
