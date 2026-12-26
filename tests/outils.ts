@@ -10,8 +10,8 @@ const CLE = tete + "." + b64(new Uint8Array(await crypto.subtle.sign("HMAC", k, 
 const BASE = "http://faux.supabase.co";
 for (const [n, v] of Object.entries({ SUPABASE_URL: BASE, SUPABASE_SERVICE_ROLE_KEY: CLE, STRIPE_SECRET_KEY: "sk_test_x", RESEND_KEY: "re", ANTHROPIC_API_KEY: "ia", OVH_APP_KEY: "a", OVH_APP_SECRET: "b", OVH_CONSUMER_KEY: "c", CLOUDFLARE_TOKEN: "d" })) env.set(n, v);
 
-type Faux = { mails: { to: string[]; subject: string; text: string }[]; ia: (corps: { system: string; messages: { content: string }[]; stream?: boolean }) => string; iaRecu: string[]; stripe: (methode: string, chemin: string, corps: URLSearchParams) => unknown; ovh: (methode: string, chemin: string) => unknown; page: string; effaces: string[] };
-export const faux: Faux = { mails: [], ia: () => "{}", iaRecu: [], stripe: () => ({}), ovh: () => ({}), page: "", effaces: [] };
+type Faux = { mails: { to: string[]; subject: string; text: string }[]; ia: (corps: { system: string; messages: { content: string }[]; stream?: boolean }) => string; iaRecu: string[]; stripe: (methode: string, chemin: string, corps: URLSearchParams) => unknown; ovh: (methode: string, chemin: string) => unknown; page: string; effaces: string[]; panneSeau: (methode: string, nom: string) => boolean };
+export const faux: Faux = { mails: [], ia: () => "{}", iaRecu: [], stripe: () => ({}), ovh: () => ({}), page: "", effaces: [], panneSeau: () => false };
 export const fichiers = new Map<string, Uint8Array>(); // le faux stockage privé
 const vrai = globalThis.fetch, rep = (x: unknown, s = 200) => new Response(JSON.stringify(x), { status: s, headers: { "content-type": "application/json" } });
 const programmes: Record<string, (r: Request) => Promise<Response>> = {};
@@ -25,12 +25,13 @@ globalThis.fetch = (async (a: string | URL | Request, o?: RequestInit) => {
     if (c === "admin/generate_link") return rep({ id: crypto.randomUUID(), email: "x@y.fr", email_otp: "123456", action_link: "https://x.fr", hashed_token: "h", redirect_to: "", verification_type: "magiclink" });
     if (c.startsWith("admin/users/")) { const p = await personne(c.slice(12)); return p ? rep(p) : rep({ msg: "non" }, 404); }
   }
+  if (u.pathname === "/storage/v1/object/move") { const { sourceKey: a, destinationKey: b } = await r.json(); if (faux.panneSeau("MOVE", b) || !fichiers.has(a) || fichiers.has(b)) return rep({ message: "refus" }, 400); fichiers.set(b, fichiers.get(a)!); fichiers.delete(a); return rep({ message: "ok" }); }
   if (/^\/storage\/v1\/object\/(list\/)?sauvegardes/.test(u.pathname)) {
     const nom = u.pathname.split("sauvegardes/")[1];
-    if (r.method === "DELETE") { for (const x of (await r.json()).prefixes ?? []) fichiers.delete(x); return rep([]); }
+    if (r.method === "DELETE") { for (const x of (await r.json()).prefixes ?? []) if (!faux.panneSeau("DELETE", x)) fichiers.delete(x); return rep([]); }
     if (u.pathname.includes("/list/")) return rep([...fichiers.keys()].map((name) => ({ name })));
     if (r.method === "GET") return fichiers.has(nom) ? new Response(fichiers.get(nom) as BodyInit) : rep({ message: "absent" }, 404);
-    const f = (r.headers.get("content-type") ?? "").includes("multipart") ? await ([...(await r.formData()).values()].find((x) => typeof x !== "string") as File).arrayBuffer() : await r.arrayBuffer(); fichiers.set(nom, new Uint8Array(f)); return rep({ Key: nom, Id: "1" });
+    const f = (r.headers.get("content-type") ?? "").includes("multipart") ? await ([...(await r.formData()).values()].find((x) => typeof x !== "string") as File).arrayBuffer() : await r.arrayBuffer(); fichiers.set(nom, new Uint8Array(f).slice(0, faux.panneSeau("COUPE", nom) ? 40 : undefined)); return rep({ Key: nom, Id: "1" });
   }
   if (u.pathname.startsWith("/storage/v1/")) { if (r.method === "DELETE") faux.effaces.push(...((await r.json()).prefixes ?? [])); return rep([]); }
   if (u.hostname === "api.resend.com") { faux.mails.push(await r.json()); return rep({ id: "1" }); }
@@ -71,7 +72,7 @@ export async function projet(owner: string, plus: Record<string, any> = {}) {
   return (await sql`insert into projects ${sql(p)} returning *`)[0];
 }
 export async function neuf() {
-  await sql`truncate auth.users, projects, journal, envois, signalements, usage_ia, net.appels restart identity cascade`;
+  await sql`truncate auth.users, projects, journal, envois, signalements, usage_ia, net.appels, melodie_commandes, melodie_taches, melodie_essais, minimalin.familles restart identity cascade`; if ((await sql`select to_regclass('minimalin.effacees') t`)[0].t) await sql`truncate minimalin.effacees`; faux.panneSeau = () => false;
   Object.assign(faux, { mails: [], ia: () => "{}", iaRecu: [], stripe: () => ({}), ovh: () => ({}), effaces: [] }); enFond.length = 0;
 }
 export function vraiQue(x: unknown, dit: string, vu?: unknown): asserts x { if (!x) throw new Error(dit + (vu === undefined ? "" : " — reçu : " + JSON.stringify(vu))); }

@@ -9,7 +9,7 @@ fin() { kill "${PR:-}" 2>/dev/null; "${C[@]}" "$BIN/pg_ctl" -D "$T/pg" -m immedi
 cd "$T"
 "${C[@]}" "$BIN/initdb" -D "$T/pg" -U postgres -A trust -E UTF8 --locale=C >/dev/null && "${C[@]}" "$BIN/pg_ctl" -D "$T/pg" -o "-p $PORT -k $T -c listen_addresses=127.0.0.1" -w -l "$T/log" start >/dev/null || { echo "La base d'essai ne démarre pas"; exit 1; }
 export TEST_DB="postgres://postgres@127.0.0.1:$PORT/postgres" TEST_SECRET="secret-des-tests-de-plus-de-32-lettres" TEST_REST="http://127.0.0.1:54330"
-psql -q -v ON_ERROR_STOP=1 "$TEST_DB" -f "$ICI/base/structure.sql" >/dev/null || exit 1
+psql -q -v ON_ERROR_STOP=1 "$TEST_DB" -f "$ICI/base/structure.sql" -f "$ICI/base/voisines.sql" >/dev/null || exit 1
 for m in "$SOURCE"/supabase/migrations/*.sql; do [ -e "$m" ] && { psql -q -v ON_ERROR_STOP=1 "$TEST_DB" -1 -f "$m" >/dev/null || { echo "✗ La migration $(basename "$m") ne passe pas"; exit 1; }; }; done
 PG="${POSTGREST:-$HOME/.cache/imagine-tests/18.0/postgrest}"
 [ -x "$PG" ] || { mkdir -p "$(dirname "$PG")"; curl -sSL https://github.com/PostgREST/postgrest/releases/download/v18.0/postgrest-v18.0-linux-static-x86-64.tar.xz | tar -xJ -C "$(dirname "$PG")"; }
