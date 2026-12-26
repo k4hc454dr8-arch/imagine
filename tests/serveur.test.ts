@@ -258,4 +258,56 @@ test("D12 · Page restée ouverte pendant un changement d'adresse : la commande 
   const u = await personne(), p = await projet(u, { slug: "aaa-aaa" }); await appel("publier", { action: "publier", id: p.id, token: "t", slug: "bbb-bbb" }, u); vraiQue((await appel("publier", commande("aaa-aaa"))).ok, "la commande doit arriver");
 });
 
+// ─── Quatrième passage : avant la mise en service ───
+test("E1 · Prix enregistré à l'instant où l'IA commence un changement : jamais perdu", async () => {
+  const u = await personne(), p = await projet(u); faux.ia = () => "<<<<<<< CHERCHE\n<title>Tartes de Jo</title>\n=======\n<title>Neuf</title>\n>>>>>>> REMPLACE"; let oui = 0;
+  for (let i = 0; i < 12; i++) {
+    await sql`update projects set html = ${HTML("10")}, travail = null, updated_at = now() where id = ${p.id}`; await sql`truncate journal cascade`;
+    const [, r] = await Promise.all([appel("creer", { action: "modifier", id: p.id, token: "t", demande: "change le titre" }, u), appel("publier", { action: "fiche", id: p.id, valeurs: { prix_pommes: "77" } }, u)]);
+    if (r.ok) { oui++; const h = (await sql`select html from projects where id = ${p.id}`)[0].html; vraiQue(h.includes('"valeur":"77"'), "accepté puis perdu (essai " + i + ")", h.slice(0, 300)); }
+  }
+  vraiQue(oui > 0, "au moins un prix doit passer"); await sql`update projects set html = ${HTML("10")}, travail = null where id = ${p.id}`; faux.iaRecu = [];
+  const l = await Promise.all([1, 2, 3].map(() => appel("creer", { action: "modifier", id: p.id, token: "t", demande: "change le titre" }, u))); vraiQue(l.filter((x) => x.statut === 409).length >= 1 || faux.iaRecu.length <= 3, "deux changements ne travaillent pas ensemble", l.map((x) => x.statut));
+});
+
+test("E2 · Un ancien téléphone déconnecté ne lit plus les clients et ne retire plus le site", async () => {
+  const u = await personne(), p = await projet(u), autre = await personne(); await appel("publier", commande(p.slug)); await sql`insert into visiteurs(project_id, pseudo, sel, mdp) values (${p.id}, 'Zoé', 'x', 'x')`;
+  for (const qui of [undefined, autre]) {
+    vraiQue(!(await appel("publier", { action: "messages", projets: [{ id: p.id, token: "t" }] }, qui)).messages.length, "aucun message ne doit sortir");
+    vraiQue((await appel("publier", { action: "retirer", id: p.id, token: "t" }, qui)).statut === 401 && (await sql`select publie_html h from projects where id = ${p.id}`)[0].h, "le site doit rester");
+    vraiQue((await appel("donnees", { op: "admin_lister", id: p.id, token: "t" }, qui)).statut === 401, "les membres non plus"); vraiQue((await appel("assistant", { action: "corriger", id: p.id, token: "t", erreurs: ["x"] }, qui)).statut >= 401, "ni l'IA");
+  }
+  vraiQue((await appel("publier", { action: "messages", projets: [{ id: p.id, token: "t" }] }, u)).messages.length === 1 && (await appel("donnees", { op: "admin_lister", id: p.id, token: "t" }, u)).r.membres === 1, "le propriétaire garde tout"); vraiQue((await appel("publier", { action: "retirer", id: p.id, token: "t" }, u)).ok, "et peut retirer");
+});
+
+test("E3 · Un envoi géant ne remplit pas la base", async () => {
+  const p = await projet(await personne()), c: Record<string, string> = { ...contact }; for (let i = 0; i < 28; i++) c["champ " + i] = "x".repeat(3000);
+  vraiQue((await appel("publier", commande(p.slug, c))).statut === 400, "90 000 lettres doivent être refusées"); vraiQue((await appel("publier", commande(p.slug, { Message: "x".repeat(2500) }))).ok, "un long message normal passe");
+});
+
+test("E4 · Un rendez-vous terminé ne s'annule plus depuis le téléphone du client", async () => {
+  const u = await personne(), p = await projet(u), quand = demain("10:00"), r = await appel("publier", rdv(p.slug, quand)), [m] = await sql`select id from messages`; await appel("publier", { action: "etape_message", message: m.id, etape: "terminee" }, u);
+  vraiQue((await appel("publier", { action: "message", slug: p.slug, type: "reservation", champs: { Statut: "Annulation" }, libere: { avec: "lea", debut: quand }, jetons: [r.suivi] })).statut === 409 && (await sql`select etat from messages where id = ${m.id}`)[0].etat === "terminee", "il doit rester terminé");
+});
+
+test("E5 · Changement d'adresse : les comptes et les partages d'une page ouverte marchent encore", async () => {
+  const u = await personne(), p = await projet(u, { slug: "aaa-aaa" }); await appel("publier", { action: "publier", id: p.id, token: "t", slug: "bbb-bbb" }, u);
+  vraiQue((await appel("donnees", { slug: "aaa-aaa", op: "lister", collection: "avis" })).statut === 200, "les avis"); vraiQue((await appel("partage", { slug: "aaa-aaa", op: "creer", etat: { l: [] } })).r?.code, "le partage");
+});
+
+test("E6 · La copie de mes données contient toutes les demandes, pas les 1000 premières", async () => {
+  const u = await personne(), p = await projet(u); await sql`insert into messages(project_id, type, champs, ip_hash) select ${p.id}, 'contact', '{"Nom":"x"}', 'x' from generate_series(1, 1203)`;
+  const r = await appel("compte", { action: "donnees" }, u); vraiQue(r.messages.length === 1203, "il doit y en avoir 1203", r.messages.length);
+});
+
+test("E7 · Une photo posée ou un prix rempli après la vérification ne bloque pas la mise en ligne payée", async () => {
+  const { empreinte } = await import(`file://${SOURCE}/supabase/functions/paiement/envois.ts`), h = (prix: string, img: string, b = "") => HTML(prix, `<img src="${img}">${b}<script>window.Imagine.formulaire(x)</script>`), a = await empreinte(h("", "banque://apple-pie/paysage"));
+  vraiQue(a === await empreinte(h("12", "https://abc.supabase.co/storage/v1/object/public/photos/banque/12-g.jpg")), "même site"); vraiQue(a !== await empreinte(h("12", "banque://apple-pie", "<button>Commander</button>")), "un bouton de plus : autre site");
+});
+
+test("E8 · 20 noms de domaine en attente n'en bloquent pas un autre", async () => {
+  const u = await personne(); for (let i = 0; i < 9; i++) { const p = await projet(u, { abonnement: "s" + i }); await sql`insert into domaines(projet, domaine, etat, commande_ovh, maj) values (${p.id}, ${"nom" + i + ".fr"}, 'commande', ${i + 1}, now() - interval '10 minutes' + ${i} * interval '1 second')`; }
+  faux.ovh = (_m, c) => c.includes("/order/9/") ? "delivered" : "checking"; await appel("domaine", { action: "avancer", jeton: "cle-de-test" }); vraiQue((await sql`select etat from domaines where domaine = 'nom8.fr'`)[0].etat !== "commande", "le 9e doit avancer");
+});
+
 Deno.test("Fermeture de la base d'essai", { sanitizeOps: false, sanitizeResources: false }, () => sql.end());

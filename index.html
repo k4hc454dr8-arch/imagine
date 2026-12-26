@@ -1132,7 +1132,7 @@ async function ecranMessages() {
   // Supprimer une demande en cours : le client doit savoir où il en est
   const pourquoi = (m) => new Promise((ok) => {
     const g = document.createElement("dialog"), nom = infos(m).nom, quoiEst = m.type === "commande" ? "commande" : "réservation"; let r = null; g.className = "dconf";
-    g.innerHTML = `<h2>Supprimer cette ${quoiEst}</h2><p class="lab">Que voulez-vous faire ?</p><div class="dact"><button type="button" class="go" data-m="annuler">L'annuler et prévenir ${esc(nom || "le client")}</button><button type="button" class="pill mid" data-m="fait">C'est terminé, la ranger</button><button type="button" class="pill mid" data-m="faux">Fausse demande, sans e-mail</button><button type="button" class="link" data-m="">Garder</button></div>`;
+    g.innerHTML = `<h2>Supprimer cette ${quoiEst}</h2><p class="lab">${infos(m).mail ? "Que voulez-vous faire ?" : "Ce client n'a pas laissé d'e-mail : si vous annulez, appelez-le aussi."}</p><div class="dact"><button type="button" class="go" data-m="annuler">L'annuler et prévenir ${esc(nom || "le client")}</button><button type="button" class="pill mid" data-m="fait">C'est terminé, la ranger</button><button type="button" class="pill mid" data-m="faux">Fausse demande, sans e-mail</button><button type="button" class="link" data-m="">Garder</button></div>`;
     g.onclick = (e) => { const b = e.target.closest("[data-m]"); if (b) { r = b.dataset.m ? { motif: b.dataset.m } : null; g.close(); } };
     g.onclose = () => { g.remove(); ok(r); }; document.body.append(g); g.showModal();
   });
@@ -1409,7 +1409,7 @@ async function blocDomaine(p, paye, actif) {
 
 /* Ce que les visiteurs publient : le propriétaire peut supprimer ou exclure */
 async function surveiller(p, moi) {
-  const op = async (b) => { const d = await (await fetch(BASE + "donnees", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: p.id, token: moi.token, ...b }) })).json(); if (d.erreur) throw new Error(d.erreur); return d.r; };
+  const op = async (b) => { const d = await (await fetch(BASE + "donnees", { method: "POST", headers: await entete(), body: JSON.stringify({ id: p.id, token: moi.token, ...b }) })).json(); if (d.erreur) throw new Error(d.erreur); return d.r; };
   const z = $("#modere");
   let d; try { d = await op({ op: "admin_lister" }); } catch { return; } if (!d) return;
   if (!z.isConnected) return;

@@ -9,4 +9,6 @@ export function envoisManquants(html: string): string | null {
 }
 // Le propriétaire a dit « mon site n'en a pas besoin » : ça vaut pour ce motif-là. Si le site devient une boutique, on repose la question.
 export const refus = (p: { html: string; sans_envoi?: boolean; sans_envoi_motif?: string | null }) => { const m = envoisManquants(p.html); return m && !(p.sans_envoi && (p.sans_envoi_motif ?? m) === m) ? m : null; };
-export const empreinte = async (html: string) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(html)))].map((x) => x.toString(16).padStart(2, "0")).join("");
+// Un prix rempli ou une photo posée après la vérification ne change rien à l'arrivée des commandes : on ne les compte pas
+const utile = (h: string) => h.replace(/<script[^>]*\bid=["']fiche["'][\s\S]*?<\/script>/i, "").replace(/(?:banque|creation|photo):\/\/[\w%+.\/-]+|https:\/\/[a-z0-9]+\.supabase\.co\/storage\/[\w%.\/-]+|data:image\/svg\+xml,[^"'\s)]*/gi, "IMG");
+export const empreinte = async (html: string) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(utile(html))))].map((x) => x.toString(16).padStart(2, "0")).join("");

@@ -157,8 +157,8 @@ Deno.serve(async (req) => {
       if (!data?.valeur?.jeton || data.valeur.jeton !== b.jeton) return json({ erreur: "Interdit." }, 403);
       if (b.action === "installer") return json(await installer().catch((e) => ({ erreur: e.message })));
       if (b.action === "avancer") {
-        const { data: l1 } = await db.from("domaines").select("*").in("etat", ["achat_lance", "commande", "livre", "dns"]).order("maj").limit(5);
-        const { data: l2 } = await db.from("domaines").select("*,projects!inner(abonnement)").eq("etat", "choisi").not("projects.abonnement", "is", null).order("maj").limit(5);
+        const { data: l1 } = await db.from("domaines").select("*").in("etat", ["achat_lance", "commande", "livre", "dns"]).order("maj").limit(20);
+        const { data: l2 } = await db.from("domaines").select("*,projects!inner(abonnement)").eq("etat", "choisi").not("projects.abonnement", "is", null).order("maj").limit(20);
         const l = [...(l1 ?? []), ...(l2 ?? [])];
         for (const d of l) await avancer(d);
         return json({ ok: true, n: l.length });

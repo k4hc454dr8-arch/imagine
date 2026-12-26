@@ -38,8 +38,9 @@ Deno.serve(async (req) => {
     // Le propriétaire surveille ce que les visiteurs publient dans son appli
     if (op === "admin_lister" || op === "admin_supprimer" || op === "admin_bloquer") {
       if (!/^[0-9a-f-]{36}$/i.test(b.id || "")) return non("Projet introuvable.", 404);
-      const { data: p } = await db.from("projects").select("id,edit_token").eq("id", b.id).maybeSingle();
+      const { data: p } = await db.from("projects").select("id,edit_token,owner").eq("id", b.id).maybeSingle();
       if (!p || p.edit_token !== b.token) return non("Projet introuvable.", 404);
+      if (p.owner && (await db.auth.getUser((req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "") || "x")).data.user?.id !== p.owner) return non("Reconnectez-vous.", 401, { connexion: true });
       if (op === "admin_supprimer") { await db.from("elements").delete().eq("project_id", p.id).eq("id", Number(b.element) || 0); return json({ r: true }); }
       if (op === "admin_bloquer") {
         const { data: v } = await db.from("visiteurs").update({ bloque: true }).eq("project_id", p.id).eq("id", b.visiteur).select("id");
@@ -51,7 +52,10 @@ Deno.serve(async (req) => {
       return json({ r: { membres: count ?? 0, elements: ((data ?? []) as unknown as (Ligne & { collection: string })[]).map((l) => ({ ...montre(l, null), collection: l.collection })) } });
     }
 
-    const { data: site } = await db.from("projects").select("id,publie_html,suspendu,actif_jusqua").eq("slug", String(b.slug || "")).maybeSingle();
+    const lis = (c: string, v: string) => db.from("projects").select("id,publie_html,suspendu,actif_jusqua").eq(c, v).maybeSingle();
+    let { data: site } = await lis("slug", String(b.slug || ""));
+    // Page restée ouverte pendant un changement d'adresse
+    if (!site) { const { data: v } = await db.from("adresses_anciennes").select("projet").eq("slug", String(b.slug || "")).maybeSingle(); if (v) site = (await lis("id", v.projet)).data; }
     if (!site?.publie_html || site.suspendu || !(Date.parse(site.actif_jusqua) > Date.now())) return non("Cette appli n'est plus en ligne.", 404);
 
     let moi: { id: string; pseudo: string } | null = null;

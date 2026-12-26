@@ -88,7 +88,12 @@ Deno.serve(async (req) => {
     }
     if (b.action === "donnees") {
       const { data: p } = await db.from("projects").select("id,title,kind,prompt,html,slug,publie_le,actif_jusqua,created_at,updated_at").eq("owner", user.id).throwOnError(), ids = (p ?? []).map((x) => x.id);
-      const [{ data: m }, { data: f }] = await Promise.all([ids.length ? db.from("messages").select("project_id,type,champs,created_at,confirme_le,echanges(de,texte,created_at)").in("project_id", ids).order("id").limit(5000) : Promise.resolve({ data: [] }), db.from("photos").select("*").eq("user_id", user.id)]);
+      const { data: f } = await db.from("photos").select("*").eq("user_id", user.id), m: unknown[] = [];
+      // La base rend 1000 lignes au plus à la fois : on demande la suite jusqu'au bout
+      for (let der = 0; ids.length && m.length < 50000;) {
+        const { data: l } = await db.from("messages").select("id,project_id,type,champs,created_at,confirme_le,etat,echanges(de,texte,created_at)").in("project_id", ids).gt("id", der).order("id").limit(500).throwOnError();
+        m.push(...(l ?? [])); if ((l?.length ?? 0) < 500) break; der = l!.at(-1)!.id as number;
+      }
       return json({ compte: { email: user.email, ...profil(c), depuis: user.created_at }, projets: p, messages: m, photos: (f ?? []).map((x) => ({ adresse: RACINE + x.chemin, description: x.description, date: x.created_at })) });
     }
     // Effacer un seul projet, avec son site, ses messages, ses photos et son abonnement

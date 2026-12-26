@@ -151,7 +151,7 @@
     });
     /* Le bloc de commande, réservation, devis ou contact fourni par Imagine. Le site dit seulement ce qu'il vend ; ici on demande de quoi répondre,
        on fait le compte, on envoie, et on ne dit « envoyé » qu'une fois la demande vraiment arrivée. */
-    const saisies = {}, argent = (x) => { const t = String(x ?? "").replace(/[\s€]|euros?/gi, "").replace(",", "."); return /^\d+(\.\d+)?$/.test(t) ? Number(t) : null; };
+    const saisies = {}, blocs = []; const argent = (x) => { const t = String(x ?? "").replace(/[\s€]|euros?/gi, "").replace(",", "."); return /^\d+(\.\d+)?$/.test(t) ? Number(t) : null; };
     const formulaire = (el, o) => {
       if (!el || !el.style) throw new Error("Imagine.formulaire attend l'élément où s'afficher.");
       o = o || {}; const type = ["commande", "reservation", "devis", "inscription", "contact"].includes(o.type) ? o.type : "contact", garde = saisies[type] = saisies[type] || {};
@@ -208,6 +208,7 @@
         const re = fait("button", "font:inherit;color:inherit;background:none;border:" + trait + ";border-radius:12px;min-height:44px;padding:8px 14px;cursor:pointer;justify-self:start", { type: "button", textContent: "Faire une autre demande" }); re.onclick = () => formulaire(el, o); ok.append(re); el.append(ok);
         try { o.apres && o.apres(champs); } catch (y) { console.error(y); }
       };
+      if (controle && type === "commande") blocs.push(lignes); // l'essai vérifie que le panier arrive jusqu'ici
       actualiser(); return Object.freeze({ actualiser });
     };
     // Carte : plan de l'adresse avec repère et itinéraire, dessinés par Imagine
@@ -348,15 +349,16 @@
         const large = () => { const de = document.documentElement; if (de.scrollWidth > innerWidth + 4) dit("La page déborde en largeur sur téléphone (" + de.scrollWidth + " px pour un écran de " + innerWidth + " px)."); };
         if (document.body.innerText.trim().length < 20 && !document.querySelector("canvas,svg,img")) dit("La page s'affiche vide.");
         large();
-        const vus = new Set();
+        const vus = new Set(); let ajoutes = false;
         for (let i = 0; i < 30; i++) {
           const b = [...document.querySelectorAll("button,[role=button],[role=tab],a[href^='#'],summary")].find((x) => { const k = x.id || x.outerHTML.slice(0, 160); return !vus.has(k) && !x.disabled && x.offsetParent !== null; });
           if (!b) break;
-          vus.add(b.id || b.outerHTML.slice(0, 160));
+          vus.add(b.id || b.outerHTML.slice(0, 160)); if (/ajouter|au panier/i.test(b.textContent)) ajoutes = true;
           touche = " en touchant le bouton « " + (b.textContent.trim() || b.getAttribute("aria-label") || b.id || "sans texte").slice(0, 40) + " »" + (b.getAttribute("onclick") ? " (onclick : " + b.getAttribute("onclick").slice(0, 80) + ")" : "");
           await bouton(b, (b.textContent || "").replace(/\s+/g, " ").trim().slice(0, 50)); await formulaires();
         }
         await formulaires(); large();
+        if (blocs.length && ajoutes && !blocs.some((l) => { try { return l().length; } catch (e) { dit("Erreur JavaScript : " + e.message + " (articles du bloc de commande)"); return true; } })) dit("Des articles ont été ajoutés au panier, mais le bloc de commande les voit toujours vides : vérifie la fonction articles.");
         setTimeout(() => parent.postMessage({ imagine: "controle_fini", arrives, perdus }, "*"), 600);
       }, 1200));
     }

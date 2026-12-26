@@ -194,6 +194,7 @@ Deno.serve(async (req) => {
         if (cle && val) champs[cle] = val;
       }
       if (!Object.keys(champs).length) return json({ erreur: "Le message est vide." }, 400);
+      if (JSON.stringify(champs).length > 12000) return json({ erreur: "Votre message est trop long. Raccourcissez-le." }, 400);
       // Même envoi répété après une coupure : la demande est déjà là, on rend sa clé sans en créer une deuxième
       const cle = UUID.test(b.cle ?? "") ? b.cle as string : null;
       const dejaLa = async () => cle ? (await db.from("messages").select("suivi").eq("project_id", p.id).eq("cle", cle).maybeSingle()).data?.suivi as string | undefined : undefined;
@@ -210,8 +211,9 @@ Deno.serve(async (req) => {
         const cles = (Array.isArray(b.jetons) ? b.jetons : []).filter((x: unknown) => typeof x === "string" && UUID.test(x)).slice(0, 50), debut = String(b.libere.debut ?? "").slice(0, 16);
         const { data: m } = cles.length && /^[\dT:-]{16}$/.test(debut) ? await db.from("messages").select("id,suivi,champs,etat,creneaux!inner(avec,debut)").eq("project_id", p.id).in("suivi", cles).eq("creneaux.debut", debut).eq("creneaux.avec", qui(b.libere.avec)).order("id", { ascending: false }).limit(20) : { data: [] };
         const mien = m?.find((x) => x.etat !== "annulee") ?? m?.[0];
+        if (mien?.etat === "terminee") return json({ erreur: "Ce rendez-vous est déjà terminé." }, 409);
         if (mien) {
-          const { data: fait } = await db.from("messages").update({ annule_le: new Date().toISOString(), annule_par: "client", supprime_le: null, lu: false }).eq("id", mien.id).is("annule_le", null).select("id").throwOnError();
+          const { data: fait } = await db.from("messages").update({ annule_le: new Date().toISOString(), annule_par: "client", supprime_le: null, lu: false }).eq("id", mien.id).neq("etat", "terminee").is("annule_le", null).select("id").throwOnError();
           if (fait?.length) ensuite(() => sonnePatron(p.id, type, { "❌ Annulé par le client": "Son heure est de nouveau libre.", ...mien.champs }, null, h));
           return json({ ok: true, suivi: mien.suivi });
         }
@@ -226,7 +228,7 @@ Deno.serve(async (req) => {
       const combien = async (f: (q: any) => any) => (await f(db.from("messages").select("id", { count: "exact", head: true }).gte("created_at", depuis))).count ?? 0;
       // deno-lint-ignore no-explicit-any
       const [ici1, partout, tot] = await Promise.all([combien((q: any) => q.eq("ip_hash", h).eq("project_id", p.id)), combien((q: any) => q.eq("ip_hash", h)), combien((q: any) => q.eq("project_id", p.id))]);
-      if (ici1 >= 60 || partout >= 200 || tot >= 2000 || (tot >= 300 && ici1 >= 3)) return json({ erreur: "Trop d'envois aujourd'hui. Réessayez demain." }, 429);
+      if (ici1 >= 60 || partout >= 200 || tot >= 1000 || (tot >= 300 && ici1 >= 3)) return json({ erreur: "Trop d'envois aujourd'hui. Réessayez demain." }, 429);
       const douteux = ici1 >= 20 || tot >= 300;
       let c: Controle | null = controle(type, champs, p.publie_html);
       let suivi: string;
@@ -346,8 +348,8 @@ Deno.serve(async (req) => {
       const l = (Array.isArray(b.projets) ? b.projets : []).filter((x: { id?: string; token?: string }) => UUID.test(x?.id ?? "") && x?.token).slice(0, 50);
       const titres = new Map<string, string>();
       if (l.length) {
-        const { data } = await db.from("projects").select("id,title,edit_token").in("id", l.map((x: { id: string }) => x.id));
-        for (const p of data ?? []) if (l.some((x: { id: string; token: string }) => x.id === p.id && x.token === p.edit_token)) titres.set(p.id, p.title ?? "Mon projet");
+        const { data } = await db.from("projects").select("id,title,edit_token,owner").in("id", l.map((x: { id: string }) => x.id));
+        for (const p of data ?? []) if (!p.owner && l.some((x: { id: string; token: string }) => x.id === p.id && x.token === p.edit_token)) titres.set(p.id, p.title ?? "Mon projet");
       }
       if (user) {
         const { data } = await db.from("projects").select("id,title").eq("owner", user.id).limit(100);
@@ -476,7 +478,7 @@ Deno.serve(async (req) => {
       // Un site en ligne et à jour reste à jour ; s'il avait d'autres changements en attente, on ne les publie pas
       const enLigne = !!p.publie_html && p.publie_html === p.html, h = new Date().toISOString();
       if (html !== p.html) {
-        const { data: fait } = await db.from("projects").update({ html, updated_at: h, ...(enLigne ? { publie_html: html, publie_le: h } : {}) }).eq("id", p.id).eq("updated_at", p.updated_at).select("id").maybeSingle();
+        const { data: fait } = await db.from("projects").update({ html, updated_at: h, ...(enLigne ? { publie_html: html, publie_le: h } : {}) }).eq("id", p.id).eq("updated_at", p.updated_at).is("travail", null).select("id").maybeSingle();
         if (!fait) return json({ erreur: "Le site a changé entre-temps. Rechargez la page." }, 409);
       }
       return json({ ok: true, en_ligne: enLigne, attente: !!p.publie_html && !enLigne });
@@ -495,7 +497,7 @@ Deno.serve(async (req) => {
       if (r.fiche) return json({ fiche: r.fiche });
       if (!r.fois) return json({ ia: true });
       const enLigne = !!p.publie_html && p.publie_html === p.html, h = new Date().toISOString();
-      const { data: fait } = await db.from("projects").update({ html: r.html, updated_at: h, ...(enLigne ? { publie_html: r.html, publie_le: h } : {}) }).eq("id", p.id).eq("updated_at", p.updated_at).select("id").maybeSingle();
+      const { data: fait } = await db.from("projects").update({ html: r.html, updated_at: h, ...(enLigne ? { publie_html: r.html, publie_le: h } : {}) }).eq("id", p.id).eq("updated_at", p.updated_at).is("travail", null).select("id").maybeSingle();
       if (!fait) return json({ erreur: "Le site a changé entre-temps. Rechargez la page." }, 409);
       return json({ ok: true, fois: r.fois, en_ligne: enLigne, attente: !!p.publie_html && !enLigne });
     }
@@ -519,6 +521,7 @@ Deno.serve(async (req) => {
       const { data: p } = await db.from("projects").select("id,edit_token,html,title,status,slug,suspendu,owner,travail,actif_jusqua,fuseau,sans_envoi,sans_envoi_motif,updated_at").eq("id", b.id).maybeSingle();
       if (!p || p.edit_token !== b.token) return json({ erreur: "Projet introuvable." }, 404);
       if (b.action === "retirer") {
+        if (p.owner && p.owner !== user?.id) return json({ erreur: "Reconnectez-vous.", connexion: true }, 401);
         await db.from("projects").update({ publie_html: null, publie_le: null }).eq("id", p.id);
         return json({ ok: true });
       }

@@ -34,7 +34,10 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
     const b = await req.json(), op = String(b.op || "");
-    const { data: site } = await db.from("projects").select("id,suspendu,actif_jusqua").eq("slug", String(b.slug || "")).not("publie_html", "is", null).maybeSingle();
+    const lis = (c: string, v: string) => db.from("projects").select("id,suspendu,actif_jusqua").eq(c, v).not("publie_html", "is", null).maybeSingle();
+    let { data: site } = await lis("slug", String(b.slug || ""));
+    // Page restée ouverte pendant un changement d'adresse
+    if (!site) { const { data: v } = await db.from("adresses_anciennes").select("projet").eq("slug", String(b.slug || "")).maybeSingle(); if (v) site = (await lis("id", v.projet)).data; }
     if (!site || site.suspendu || !(Date.parse(site.actif_jusqua) > Date.now())) return non("Cette appli n'est plus en ligne.", 404);
     const h = await sha("imagine:" + ((req.headers.get("x-forwarded-for") || "").split(",")[0].trim() || "inconnu"));
     const note = (action: string) => db.from("journal").insert({ ip_hash: h, action, project_id: site.id });

@@ -270,9 +270,11 @@ Deno.serve(async (req) => {
       const a = await autorise(user.id, "modifier", p.id, h);
       if (!a.ok) return json({ erreur: a.erreur, payer: a.payer }, 402);
       const travail = { type: "modifier", mode: "retouche", demande, etape: 1, debut: Date.now(), j: a.journal };
-      const { error } = await db.from("projects").update({ travail, partiel: null }).eq("id", p.id);
+      // Prend la main d'un seul coup, puis relit le site : un prix enregistré à l'instant n'est jamais écrasé, et deux demandes ne travaillent jamais ensemble
+      const q = db.from("projects").update({ travail, partiel: null }).eq("id", p.id), { data: pris, error } = await (p.travail ? q.eq("travail->>debut", String(p.travail.debut ?? 0)) : q.is("travail", null)).select(COLS).maybeSingle();
       if (error) throw error;
-      return new Response(etape({ ...p, travail, partiel: null } as Projet), { headers: fluxHeaders });
+      if (!pris) { await rembourse(a.journal); return json({ erreur: "Un changement est déjà en cours sur ce projet. Patientez un instant." }, 409); }
+      return new Response(etape(pris as Projet), { headers: fluxHeaders });
     }
 
     return json({ erreur: "Action inconnue." }, 400);

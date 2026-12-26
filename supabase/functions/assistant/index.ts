@@ -227,8 +227,8 @@ Deno.serve(async (req) => {
     }
 
     if (b.action === "corriger") {
-      const { data: p } = await db.from("projects").select("id,edit_token,html,versions,travail,updated_at").eq("id", b.id).maybeSingle();
-      if (!p || p.edit_token !== b.token || !p.html) return json({ erreur: "Projet introuvable." }, 404);
+      const { data: p } = await db.from("projects").select("id,edit_token,owner,html,versions,travail,updated_at").eq("id", b.id).maybeSingle();
+      if (!p || p.edit_token !== b.token || (p.owner && p.owner !== user.id) || !p.html) return json({ erreur: "Projet introuvable." }, 404);
       if (p.travail) return json({ erreur: "Un changement est en cours." }, 409);
       const erreurs = (Array.isArray(b.erreurs) ? b.erreurs : []).slice(0, 12).map((e: unknown) => String(e).slice(0, 300));
       if (!erreurs.length) return json({ ok: true });

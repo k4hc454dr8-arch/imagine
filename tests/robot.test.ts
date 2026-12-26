@@ -25,11 +25,12 @@ async function partie(graine: number) {
     employe: () => { faux.ia = () => un(['{"decision":"confirmer","texte":"C\'est confirmé.","note":"ok"}', '{"decision":"repondre","texte":"Bonjour.","note":"ok"}', "n'importe quoi"]); return appel("employe", { action: "tour", jeton: "cle-de-test" }); },
     prix: async () => { const b = un(boutiques), v = String(5 + n(40)), r = await appel("publier", { action: "fiche", id: b.id, valeurs: { prix_pommes: v } }, b.owner); if (r.ok) b.prix = v; return r; },
     reparer: () => { const b = un(boutiques); faux.ia = () => "<<<<<<< CHERCHE\n</body>\n=======\n<p>r</p></body>\n>>>>>>> REMPLACE"; return appel("assistant", { action: "corriger", id: b.id, token: "t", erreurs: ["x"] }, b.owner); },
+    changer: () => { const b = un(boutiques); faux.ia = () => "<<<<<<< CHERCHE\n</body>\n=======\n<i>c</i></body>\n>>>>>>> REMPLACE"; return appel("creer", { action: "modifier", id: b.id, token: "t", demande: "ajoute un mot" }, b.owner); },
     revenir: async () => { const b = un(boutiques), l = (await appel("assistant", { action: "versions", id: b.id }, b.owner)).versions ?? []; return l.length ? appel("assistant", { action: "annuler", id: b.id, version: un<{ id: number }>(l).id }, b.owner) : {}; },
     casser: async () => { const b = un(boutiques); await sql`update projects set html = ${HTML(b.prix, "<button>Confirmer la commande</button>")}, updated_at = now() where id = ${b.id}`; const r = await appel("publier", { action: "publier", id: b.id, token: "t" }, b.owner); vraiQue(r.statut === 409, "un site cassé doit être arrêté", r); await sql`update projects set html = ${HTML(b.prix, FORM)}, updated_at = now() where id = ${b.id}`; return appel("publier", { action: "publier", id: b.id, token: "t" }, b.owner); },
     adresse: async () => { const b = un(boutiques), s = "a-" + graine + "-" + ip++, r = await appel("publier", { action: "publier", id: b.id, token: "t", slug: s }, b.owner); if (r.ok) b.slug = s; return r; },
   };
-  const poids = ["reserver", "reserver", "reserver", "reserver", "commander", "commander", "tricher", "annulerClient", "annulerClient", "ecrireClient", "confirmer", "confirmer", "confirmer", "etape", "jeter", "jeter", "remettre", "intrus", "employe", "prix", "reparer", "revenir", "casser", "adresse"], ENSEMBLE = poids.filter((x) => !["employe", "casser", "adresse", "prix", "revenir", "reparer"].includes(x));
+  const poids = ["reserver", "reserver", "reserver", "reserver", "commander", "commander", "tricher", "annulerClient", "annulerClient", "ecrireClient", "confirmer", "confirmer", "confirmer", "etape", "jeter", "jeter", "remettre", "intrus", "employe", "prix", "prix", "reparer", "changer", "revenir", "casser", "adresse"], ENSEMBLE = poids.filter((x) => !["employe", "casser", "adresse", "prix", "revenir", "reparer"].includes(x));
 
   const regles = async () => {
     const vide = async (dit: string, l: Promise<readonly unknown[]> | PromiseLike<readonly unknown[]>) => { const r = await l; vraiQue(!r.length, "RÈGLE CASSÉE : " + dit, r[0]); };
@@ -48,7 +49,7 @@ async function partie(graine: number) {
   try {
     for (; k < COUPS; k++) {
       // Une fois sur quatre, quatre personnes agissent au même instant
-      const noms = hasard() < .25 ? [1, 2, 3, 4].map(() => un(ENSEMBLE)) : [un(poids)]; journal.push(noms.join(" + "));
+      const noms = hasard() < .08 ? ["prix", un(["reparer", "changer", "revenir"])] : hasard() < .25 ? [1, 2, 3, 4].map(() => un(ENSEMBLE)) : [un(poids)]; journal.push(noms.join(" + "));
       for (const r of await Promise.all(noms.map((x) => coups[x]()))) vraiQue((r?.statut ?? 200) < 500, "RÈGLE CASSÉE : le serveur ne tombe jamais en panne", r);
       await regles(); if (k % 60 === 59) await sql`truncate envois`; // un nouveau jour pour les e-mails
     }

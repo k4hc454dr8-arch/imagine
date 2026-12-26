@@ -174,7 +174,7 @@ Deno.serve(async (req) => {
       if (!nouvelle) return json({ erreur: "Cette image n'est plus disponible. Choisissez-en une autre." }, 409);
       const html = p.html.replaceAll(actuelle, nouvelle), enLigne = !!p.publie_html && p.publie_html === p.html, h = new Date().toISOString();
       if (html !== p.html) {
-        const { data: fait } = await db.from("projects").update({ html, updated_at: h, ...(enLigne ? { publie_html: html, publie_le: h } : {}) }).eq("id", p.id).eq("updated_at", p.updated_at).select("id").maybeSingle();
+        const { data: fait } = await db.from("projects").update({ html, updated_at: h, ...(enLigne ? { publie_html: html, publie_le: h } : {}) }).eq("id", p.id).eq("updated_at", p.updated_at).is("travail", null).select("id").maybeSingle();
         if (!fait) return json({ erreur: "Le site a changé entre-temps. Rechargez la page." }, 409);
       }
       return json({ ok: true, en_ligne: enLigne, attente: !!p.publie_html && !enLigne });

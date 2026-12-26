@@ -40,7 +40,7 @@ const enFond: Promise<unknown>[] = [];
 // deno-lint-ignore no-explicit-any
 (globalThis as any).EdgeRuntime = { waitUntil: (p: Promise<unknown>) => enFond.push(p) };
 const servir = Deno.serve;
-for (const n of ["publier", "employe", "compte", "creer", "assistant", "paiement", "domaine", "donnees"]) {
+for (const n of ["publier", "employe", "compte", "creer", "assistant", "paiement", "domaine", "donnees", "partage"]) {
   // deno-lint-ignore no-explicit-any
   (Deno as any).serve = (f: any) => { programmes[n] = f; };
   await import(`file://${SOURCE}/supabase/functions/${n}/index.ts`);
