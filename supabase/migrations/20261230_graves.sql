@@ -39,7 +39,7 @@ $x$ || a;
   if length(d) - length(replace(d, a, '')) <> length(a) then raise exception 'repère 1'; end if; d := replace(d, a, b);
   execute d;
 end $do$;
-update public.reglages set valeur = valeur || '{"ia_dollars_mois": 1.5, "ia_dollars_premier_mois": 5, "ia_dollars_essais_par_jour": 1, "codes_nouveaux_par_jour": 40, "codes_par_jour": 90}'::jsonb, maj = now() where cle = 'limites';
+update public.reglages set valeur = valeur || '{"ia_dollars_mois": 1.5, "ia_dollars_premier_mois": 5, "ia_dollars_essais_par_jour": 1, "codes_nouveaux_par_jour": 40, "codes_par_jour": 90}'::jsonb where cle = 'limites';
 
 -- 2. Codes de connexion : une seule connexion ne peut plus vider les e-mails du jour, ni bloquer le compte de quelqu'un
 create or replace function public.place_code(p_email text, p_ip text) returns text language plpgsql security definer set search_path to 'public' as $f$
