@@ -322,4 +322,15 @@ test("F2 · Une commande livrée et juste n'est pas prise pour une triche", asyn
   vraiQue(await etat({ Mode: "Livraison", "Adresse de livraison": "3 rue X", Message: "la tarte aux pommes bien cuite svp", Articles: "1 × Tarte aux pommes – 10 €\n1 × Livraison – 5 €", Total: "15 €" }) === "ok", "livraison normale"); vraiQue(await etat({ Message: "et une bûche glacée aussi" }) === "inconnu", "un autre produit cité doit être vérifié");
 });
 
+test("F3 · Triple clic sur « Confirmer » : un seul message au client", async () => {
+  const u = await personne(), p = await projet(u); await appel("publier", commande(p.slug)); const [m] = await sql`select id from messages`; faux.mails = [];
+  await Promise.all([1, 2, 3].map(() => appel("publier", { action: "confirmer_message", message: m.id, texte: "Confirmé" }, u))); vraiQue((await sql`select 1 from echanges`).length === 1 && faux.mails.length === 1, "un seul", { mails: faux.mails.length });
+});
+
+test("F4 · Une saisie abîmée ne fait jamais tomber le serveur", async () => {
+  const u = await personne(), p = await projet(u), Z = String.fromCharCode(0), r = await appel("publier", commande(p.slug, { Message: "a" + Z + "b", ["c" + Z]: "d", Note: "le texte \\u0000 écrit" })); vraiQue(r.ok, "la commande passe", r);
+  const [m] = await sql`select champs from messages`; vraiQue(m.champs.Message === "ab" && m.champs.c === "d" && m.champs.Note.includes("u0000"), "nettoyée, sans toucher au reste", m.champs);
+  vraiQue((await appel("partage", { slug: p.slug, op: "creer", etat: { a: "x" + Z } })).r?.code, "le partage"); for (const n of [1e20, {}, "x", -1, null]) vraiQue((await appel("publier", { action: "confirmer_message", message: n }, u)).statut === 404, "numéro absurde");
+});
+
 Deno.test("Fermeture de la base d'essai", { sanitizeOps: false, sanitizeResources: false }, () => sql.end());

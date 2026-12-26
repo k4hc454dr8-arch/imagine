@@ -1143,7 +1143,7 @@ async function ecranMessages() {
     g.onclick = (e) => {
       const b = e.target.closest("[data-par]"); if (!b) return; const par = b.dataset.par, dit = t.value.trim(), x = encodeURIComponent(dit + "\n\nPour me répondre : " + lienSite(m.slug) + "#suivi=" + m.suivi); if (par && !dit) return; g.close(); if (!par) return;
       // La confirmation d'abord, le message ensuite : jamais « confirmé » pour une demande annulée entre-temps
-      publier({ action: "confirmer_message", message: m.id, texte: dit, sans_mail: par === "mail", projets: mesRefs() }).then((r) => { m.confirme_le = new Date().toISOString(); m.etat = "confirmee"; if (r.echange) (m.echanges ||= []).push(r.echange); dessine(); }, (x) => { brouillons[m.id] = dit; dessine(); alert(x.final ? x.message : "La confirmation n'est pas partie. Votre message est gardé en bas de la commande, réessayez."); });
+      publier({ action: "confirmer_message", message: m.id, texte: dit, sans_mail: par === "mail", projets: mesRefs() }).then((r) => { m.confirme_le = new Date().toISOString(); m.etat = "confirmee"; if (r.echange) (m.echanges ||= []).push(r.echange); if (r.deja) { brouillons[m.id] = dit; toast("Elle était déjà confirmée. Votre message est gardé en bas, pas envoyé."); } dessine(); }, (x) => { brouillons[m.id] = dit; dessine(); alert(x.final ? x.message : "La confirmation n'est pas partie. Votre message est gardé en bas de la commande, réessayez."); });
       if (par !== "appli") location.href = par === "sms" ? `sms:${tel.replace(/[^\d+]/g, "")}?&body=${x}` : `mailto:${mail}?subject=${encodeURIComponent("Votre " + quoi(m) + " chez " + court(m))}&body=${x}`;
     };
     g.onclose = () => g.remove(); document.body.append(g); g.showModal();

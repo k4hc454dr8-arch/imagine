@@ -33,7 +33,8 @@ async function entrer(groupe: string, createur: boolean) {
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
-    const b = await req.json(), op = String(b.op || "");
+    // Un caractère nul (copié-collé abîmé) ferait échouer l'enregistrement : on l'enlève partout
+    const b = JSON.parse((await req.text()).replace(/(?<!\\)((?:\\\\)*)\\u0000/g, "$1")), op = String(b.op || "");
     const lis = (c: string, v: string) => db.from("projects").select("id,suspendu,actif_jusqua").eq(c, v).not("publie_html", "is", null).maybeSingle();
     let { data: site } = await lis("slug", String(b.slug || ""));
     // Page restée ouverte pendant un changement d'adresse

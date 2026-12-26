@@ -101,7 +101,9 @@ async function sonneClient(message: number, texte: string) {
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
-    const b = await req.json();
+    // Un caractère nul (copié-collé abîmé) ferait échouer l'enregistrement : on l'enlève partout
+    const b = JSON.parse((await req.text()).replace(/(?<!\\)((?:\\\\)*)\\u0000/g, "$1"));
+    if (b.message !== undefined && !Number.isSafeInteger(Number(b.message))) b.message = 0;
 
     // E-mail de connexion en français, avec un code à écrire dans l'appli
     if (b.action === "lien_connexion") {
@@ -397,7 +399,9 @@ Deno.serve(async (req) => {
         const { data: m } = await db.from("messages").select("id").eq("id", Number(b.message) || 0).in("project_id", ids).maybeSingle();
         if (!m) return json({ erreur: "Message introuvable." }, 404);
         if (b.oui === false) { await db.from("messages").update({ confirme_le: null, etape: null }).eq("id", m.id).is("annule_le", null).throwOnError(); return json({ ok: true }); }
-        if (!(await avance(m.id))) return json(ANNULEE, 409);
+        // Double clic, ou deux téléphones : le client ne reçoit qu'une confirmation
+        const { data: neuve } = await db.from("messages").update({ confirme_le: new Date().toISOString() }).eq("id", m.id).is("annule_le", null).is("confirme_le", null).select("id").throwOnError();
+        if (!neuve?.length) { const { data: x } = await db.from("messages").select("etat").eq("id", m.id).maybeSingle(); return x?.etat === "annulee" ? json(ANNULEE, 409) : json({ ok: true, deja: true }); }
         // Le message au client part seulement une fois la confirmation notée
         const texte = String(b.texte ?? "").trim().slice(0, 1000); if (!texte) return json({ ok: true });
         const { data: e } = await db.from("echanges").insert({ message_id: m.id, de: "patron", texte }).select("id,de,texte,lu,created_at").single().throwOnError();
