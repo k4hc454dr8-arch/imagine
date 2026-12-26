@@ -2,9 +2,10 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import { connexion, envoyer, pourClient, pourLimite, pourPatron, pourSignalement, pret, retrouver } from "./courriel.ts";
 import { remplaceTexte } from "./texte.ts";
 import { epuise, vieDe } from "./vie.ts";
-import { envoisManquants } from "./envois.ts";
+import { empreinte, envoisManquants, refus } from "./envois.ts";
 import { alerte, type Controle, controle } from "./prix.ts";
-import { type Creneau, lisCreneau, occupes, qui, zone } from "./agenda.ts";
+import { joignable, masque } from "./contact.ts";
+import { type Creneau, ici, lisCreneau, occupes, qui, zone } from "./agenda.ts";
 
 // Mise en ligne des projets, comptes clients et signalements.
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
@@ -48,27 +49,41 @@ async function adresseAdmin() {
   const { data } = await db.from("clients").select("user_id").eq("admin", true).order("created_at").limit(1);
   return data?.[0] ? (await db.auth.admin.getUserById(data[0].user_id)).data.user?.email : undefined;
 }
-// Toutes les alertes partagent un plafond par jour : il reste ainsi toujours des e-mails pour les codes de connexion
-async function placeEmail() {
-  const { data } = await db.from("reglages").select("valeur").eq("cle", "limites").maybeSingle(), max = Number(data?.valeur?.notifs_par_jour) || 70;
-  if (await quota("alertes", max)) return true;
-  const a = await adresseAdmin(); if (a && await quota("alertes_pleines", 1)) { const m = pourLimite(max); await envoyer(a, m.sujet, m.html, m.text); }
+// Chaque boutique a sa part d'e-mails (place_email, dans la base) : une boutique inondée ne prend jamais celle des autres
+async function placeEmail(projet: string, ip: string | null = null) {
+  const { data, error } = await db.rpc("place_email", { p_projet: projet, p_ip: ip }); if (error) throw error;
+  if (data === "ok") return true;
+  if (data === "plein") {
+    const { data: l } = await db.from("reglages").select("valeur").eq("cle", "limites").maybeSingle(), a = await adresseAdmin();
+    if (a && await quota("alertes_pleines", 1)) { const m = pourLimite(Number(l?.valeur?.notifs_par_jour) || 70); await envoyer(a, m.sujet, m.html, m.text); }
+  }
   return false;
 }
-// Heure rendue par la corbeille : personne ne la garde tant que le commerçant ne la reprend pas
-async function heureLibre(message: number) {
-  const { data } = await db.from("creneaux").select("libre").eq("message_id", message).throwOnError();
-  return !!data?.length && data.every((x) => x.libre);
+// Un site d'après son adresse, même ancienne : une page restée ouverte pendant un changement d'adresse continue de marcher
+// deno-lint-ignore no-explicit-any
+async function siteOuvert(adresse: unknown, colonnes: string): Promise<any> {
+  const lis = (q: string, v: string) => db.from("projects").select("suspendu,publie_html,actif_jusqua," + colonnes).eq(q, v).maybeSingle();
+  // deno-lint-ignore no-explicit-any
+  let p = (await lis("slug", String(adresse || ""))).data as any;
+  if (!p) { const { data: v } = await db.from("adresses_anciennes").select("projet").eq("slug", String(adresse || "")).maybeSingle(); if (v) p = (await lis("id", v.projet)).data; }
+  return p?.publie_html && !p.suspendu && Date.parse(p.actif_jusqua) > Date.now() ? p : null;
+}
+const FERME = { erreur: "Ce site n'est plus en ligne." };
+const ANNULEE = { erreur: "Ce rendez-vous ou cette commande a été annulé. On ne peut plus le confirmer.", annulee: true };
+// Confirmer ou faire avancer : en une seule fois, et jamais une demande annulée entre-temps
+async function avance(message: number, etape?: string | null) {
+  const { data, error } = await db.from("messages").update({ confirme_le: new Date().toISOString(), ...(etape ? { etape } : {}) }).eq("id", message).is("annule_le", null).select("id");
+  if (error?.code === "IM001") return false; if (error) throw error; return !!data?.length;
 }
 const nomDe = (c: Record<string, string>) => (Object.entries(c ?? {}).find(([k, v]) => /^(pr[ée]nom|nom)/i.test(k) && v)?.[1] ?? "").slice(0, 60);
-async function sonnePatron(projet: string, type: string, champs: Record<string, string>, texte: string | null) {
+async function sonnePatron(projet: string, type: string, champs: Record<string, string>, texte: string | null, ip: string | null = null) {
   if (!pret()) return;
   const { data: p } = await db.from("projects").select("owner,title,publie_titre").eq("id", projet).maybeSingle();
   if (!p?.owner) return;
   const { data: c } = await db.from("clients").select("avertir").eq("user_id", p.owner).maybeSingle();
   if (c?.avertir === false) return;
   const { data: u } = await db.auth.admin.getUserById(p.owner);
-  if (!u.user?.email || !(await quota("patron:" + projet, 40)) || !(await placeEmail())) return;
+  if (!u.user?.email || !(await placeEmail(projet, ip))) return;
   const m = pourPatron(NOMS_TYPES[type] ?? "Message", p.publie_titre || p.title || "votre site", nomDe(champs), texte === null ? champs : null, texte, MOI + "#messages");
   await envoyer(u.user.email, m.sujet, m.html, m.text);
 }
@@ -76,7 +91,7 @@ async function sonneClient(message: number, texte: string) {
   if (!pret()) return;
   const { data: m } = await db.from("messages").select("project_id,type,champs,suivi,projects(slug,title,publie_titre)").eq("id", message).maybeSingle();
   const email = Object.values((m?.champs ?? {}) as Record<string, string>).map((x) => String(x).trim()).find((x) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x) && x.length <= 200);
-  if (!m || !email || !(await quota("client:" + m.project_id, 60)) || !(await placeEmail())) return;
+  if (!m || !email || !(await placeEmail(m.project_id))) return;
   // deno-lint-ignore no-explicit-any
   const p = m.projects as any, { data: d } = await db.from("domaines").select("domaine").eq("projet", m.project_id).eq("etat", "actif").maybeSingle();
   const site = p?.publie_titre || p?.title || "Le site", c = pourClient(NOMS_TYPES[m.type] ?? "Message", site, texte, (d ? `https://${d.domaine}/` : `${MOI}s/?${p?.slug}`) + "#suivi=" + m.suivi);
@@ -135,8 +150,7 @@ Deno.serve(async (req) => {
 
     // Les moments déjà réservés, pour que chaque visiteur voie le même agenda
     if (b.action === "agenda") {
-      const { data: p } = await db.from("projects").select("id,suspendu,actif_jusqua,fuseau").eq("slug", String(b.slug || "")).not("publie_html", "is", null).maybeSingle();
-      if (!p || p.suspendu || !(Date.parse(p.actif_jusqua) > Date.now())) return json({ erreur: "Ce site n'est plus en ligne." }, 404);
+      const p = await siteOuvert(b.slug, "id,fuseau"); if (!p) return json(FERME, 404);
       return json({ occupes: await occupes(db, p.id, b.du, b.au, zone(p.fuseau)) });
     }
 
@@ -169,15 +183,14 @@ Deno.serve(async (req) => {
 
     // Un visiteur envoie un message, une réservation ou une commande au propriétaire du site
     if (b.action === "message") {
-      const { data: p } = await db.from("projects").select("id,suspendu,publie_html,actif_jusqua,fuseau").eq("slug", String(b.slug || "")).maybeSingle();
-      if (!p?.publie_html || p.suspendu || !(Date.parse(p.actif_jusqua) > Date.now())) return json({ erreur: "Ce site n'est plus en ligne." }, 404);
+      const p = await siteOuvert(b.slug, "id,fuseau"); if (!p) return json(FERME, 404);
       const champs: Record<string, string> = {};
       for (const [k, v] of Object.entries(b.champs && typeof b.champs === "object" ? b.champs : {}).slice(0, 30)) {
         const cle = String(k).trim().slice(0, 80);
         let val = (typeof v === "string" ? v : Array.isArray(v) ? v.map((x) => typeof x === "object" ? Object.values(x ?? {}).join(" · ") : String(x)).join("\n") : v && typeof v === "object" ? Object.values(v).join(" · ") : String(v ?? "")).trim().slice(0, 3000);
         // Jamais de mot de passe ni de carte bancaire
         if (/mot de passe|password|passwd|cvv|cvc|cryptogramme|num[ée]ro de carte|card.?number|iban/i.test(cle)) continue;
-        val = val.replace(/\b(?:\d[ -]?){15,18}\d\b|\b(?:\d{4}[ -]?){3}\d{4}\b/g, "[numéro masqué]");
+        val = masque(val);
         if (cle && val) champs[cle] = val;
       }
       if (!Object.keys(champs).length) return json({ erreur: "Le message est vide." }, 400);
@@ -190,16 +203,37 @@ Deno.serve(async (req) => {
         if (nom) return json({ erreur: `« ${nom} » n'est plus disponible pour le moment. Choisissez autre chose.`, epuise: nom }, 409);
       }
       const h = await ipHash(req), depuis = new Date(Date.now() - 86400000).toISOString();
-      const { count: moi } = await db.from("messages").select("id", { count: "exact", head: true }).eq("ip_hash", h).gte("created_at", depuis);
-      const { count: tot } = await db.from("messages").select("id", { count: "exact", head: true }).eq("project_id", p.id).gte("created_at", depuis);
-      if ((moi ?? 0) >= 20 || (tot ?? 0) >= 300) return json({ erreur: "Trop d'envois aujourd'hui. Réessayez demain." }, 429);
-      const type = ["contact", "reservation", "commande", "devis", "inscription"].includes(b.type) ? b.type : "message";
-      let c: Controle | null = b.libere ? null : controle(type, champs, p.publie_html);
+      let type = ["contact", "reservation", "commande", "devis", "inscription"].includes(b.type) ? b.type : "message";
+
+      // Le client annule : c'est SA demande qui change d'état. Il le prouve avec la clé gardée sur son téléphone.
+      if (type === "reservation" && b.libere) {
+        const cles = (Array.isArray(b.jetons) ? b.jetons : []).filter((x: unknown) => typeof x === "string" && UUID.test(x)).slice(0, 50), debut = String(b.libere.debut ?? "").slice(0, 16);
+        const { data: m } = cles.length && /^[\dT:-]{16}$/.test(debut) ? await db.from("messages").select("id,suivi,champs,etat,creneaux!inner(avec,debut)").eq("project_id", p.id).in("suivi", cles).eq("creneaux.debut", debut).eq("creneaux.avec", qui(b.libere.avec)).order("id", { ascending: false }).limit(20) : { data: [] };
+        const mien = m?.find((x) => x.etat !== "annulee") ?? m?.[0];
+        if (mien) {
+          const { data: fait } = await db.from("messages").update({ annule_le: new Date().toISOString(), annule_par: "client", supprime_le: null, lu: false }).eq("id", mien.id).is("annule_le", null).select("id").throwOnError();
+          if (fait?.length) ensuite(() => sonnePatron(p.id, type, { "❌ Annulé par le client": "Son heure est de nouveau libre.", ...mien.champs }, null, h));
+          return json({ ok: true, suivi: mien.suivi });
+        }
+        // Clé perdue : on ne peut pas prouver que c'est lui. Le commerçant reçoit une demande à vérifier, rien ne bouge dans l'agenda.
+        type = "contact"; champs["À vérifier"] = "Demande d'annulation" + (debut ? " pour le " + debut.replace("T", " à ") : "") + ", envoyée depuis un autre téléphone";
+      }
+      // Sans téléphone ni e-mail, personne ne pourrait prévenir ce client
+      if (["commande", "reservation", "devis"].includes(type) && !joignable(champs)) return json({ erreur: "Indiquez un numéro de téléphone ou un e-mail, pour qu'on puisse vous répondre.", contact: true }, 400);
+
+      // Limites propres à chaque boutique. Au-delà, on accepte à part (« douteux ») plutôt que de refuser un vrai client.
+      // deno-lint-ignore no-explicit-any
+      const combien = async (f: (q: any) => any) => (await f(db.from("messages").select("id", { count: "exact", head: true }).gte("created_at", depuis))).count ?? 0;
+      // deno-lint-ignore no-explicit-any
+      const [ici1, partout, tot] = await Promise.all([combien((q: any) => q.eq("ip_hash", h).eq("project_id", p.id)), combien((q: any) => q.eq("ip_hash", h)), combien((q: any) => q.eq("project_id", p.id))]);
+      if (ici1 >= 60 || partout >= 200 || tot >= 2000 || (tot >= 300 && ici1 >= 3)) return json({ erreur: "Trop d'envois aujourd'hui. Réessayez demain." }, 429);
+      const douteux = ici1 >= 20 || tot >= 300;
+      let c: Controle | null = controle(type, champs, p.publie_html);
       let suivi: string;
       if (b.creneau && type === "reservation") {
         const r: Creneau | string = lisCreneau(b.creneau, zone(p.fuseau)); if (typeof r === "string") return json({ erreur: r }, 400);
         // Une même connexion ne peut pas remplir l'agenda à elle seule
-        const { count: pris } = await db.from("messages").select("id,creneaux!inner(id)", { count: "exact", head: true }).eq("project_id", p.id).eq("ip_hash", h).gte("created_at", depuis);
+        const { count: pris } = await db.from("messages").select("id,creneaux!inner(id)", { count: "exact", head: true }).eq("project_id", p.id).eq("ip_hash", h).is("annule_le", null).gte("created_at", depuis);
         if ((pris ?? 0) >= 6) return json({ erreur: "Vous avez déjà réservé plusieurs moments aujourd'hui. Contactez directement le propriétaire." }, 429);
         // Un nom que le site ne connaît pas : la demande passe, mais le commerçant est prévenu
         if (r.avec && !p.publie_html.normalize("NFC").toLowerCase().includes(r.avec)) c = { etat: "suspect", recu: 0, note: "Cette réservation est pour un nom absent de votre site. Vérifiez avant de confirmer." };
@@ -211,22 +245,20 @@ Deno.serve(async (req) => {
           if (mien) return json({ ok: true, suivi: mien.suivi });
           return json({ erreur: "Ce créneau vient d'être réservé par quelqu'un d'autre. Choisissez-en un autre.", pris: true }, 409);
         }
-        if (cle) await db.from("messages").update({ cle }).eq("suivi", data);
+        if (cle || douteux) await db.from("messages").update({ ...(cle ? { cle } : {}), douteux }).eq("suivi", data);
         suivi = data;
       } else {
-        const { data: neuf, error } = await db.from("messages").insert({ project_id: p.id, type, champs, ip_hash: h, controle: c, cle }).select("suivi").single();
+        // Le site a un agenda, mais cette demande n'y est pas passée : l'heure n'est pas bloquée
+        if (type === "reservation" && !c && /\bcreneau\b/.test(p.publie_html)) c = { etat: "suspect", recu: 0, note: "Cette demande n'a pas bloqué d'heure dans l'agenda. Vérifiez que le moment est libre." };
+        const { data: neuf, error } = await db.from("messages").insert({ project_id: p.id, type, champs, ip_hash: h, controle: c, cle, douteux }).select("suivi").single();
         if (error?.code === "23505") { const s = await dejaLa(); if (s) return json({ ok: true, suivi: s }); }
         if (error) throw error;
         suivi = neuf.suivi;
       }
-      // Annulation : le créneau redevient libre, seulement pour le téléphone qui l'avait réservé (il a la clé de sa demande)
-      if (b.libere && type === "reservation") {
-        const cles = (Array.isArray(b.jetons) ? b.jetons : []).filter((x: unknown) => typeof x === "string" && UUID.test(x)).slice(0, 50), debut = String(b.libere.debut ?? "").slice(0, 16);
-        const { data: m } = cles.length ? await db.from("messages").select("id").eq("project_id", p.id).in("suivi", cles) : { data: [] };
-        if (m?.length && /^[\dT:-]{16}$/.test(debut)) await db.from("creneaux").delete().eq("projet", p.id).eq("avec", qui(b.libere.avec)).eq("debut", debut).in("message_id", m.map((x) => x.id)).throwOnError();
-      }
       const mot = alerte(c);
-      ensuite(() => sonnePatron(p.id, type, mot ? { "⚠️ Attention": mot, ...champs } : champs, null));
+      // Rafale : une seule alerte toutes les deux heures au lieu d'un e-mail par envoi
+      ensuite(async () => { if (douteux) { const { count } = await db.from("envois").select("id", { count: "exact", head: true }).eq("cible", "rafale:" + p.id).gte("created_at", new Date(Date.now() - 7200000).toISOString()); if (count) return; await db.from("envois").insert({ ip_hash: "sonnette", cible: "rafale:" + p.id }); }
+        await sonnePatron(p.id, type, { ...(douteux ? { "⚠️ Beaucoup d'envois": "Votre site reçoit une rafale de messages. Regardez-les dans Imagine, à part." } : {}), ...(mot ? { "⚠️ Attention": mot } : {}), ...champs }, null, h); });
       return json({ ok: true, suivi }); // clé secrète du client pour retrouver sa discussion
     }
 
@@ -235,8 +267,7 @@ Deno.serve(async (req) => {
     if (b.action === "suivi_retrouver") {
       const email = String(b.email ?? "").trim().toLowerCase(), h = await ipHash(req), heure = new Date(Date.now() - 3600000).toISOString();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 200) return json({ erreur: "Écrivez une adresse e-mail valide." }, 400);
-      const { data: p } = await db.from("projects").select("id,slug,title,publie_titre,suspendu,publie_html,actif_jusqua,fuseau").eq("slug", String(b.slug || "")).maybeSingle();
-      if (!p?.publie_html || p.suspendu || !(Date.parse(p.actif_jusqua) > Date.now())) return json({ erreur: "Ce site n'est plus en ligne." }, 404);
+      const p = await siteOuvert(b.slug, "id,slug,title,publie_titre,fuseau"); if (!p) return json(FERME, 404);
       if (!pret()) return json({ erreur: "Ce service n'est pas disponible pour le moment." }, 503);
       const { count: a } = await db.from("envois").select("id", { count: "exact", head: true }).eq("cible", "suivi:" + email).gte("created_at", heure);
       const { count: c } = await db.from("envois").select("id", { count: "exact", head: true }).eq("ip_hash", h).gte("created_at", heure);
@@ -257,20 +288,18 @@ Deno.serve(async (req) => {
     // Le client suit sa demande et discute avec le propriétaire, grâce à sa clé secrète
     if (b.action === "suivi" || b.action === "suivi_ecrire") {
       const cles = (Array.isArray(b.jetons) ? b.jetons : [b.jeton]).filter((x: unknown) => typeof x === "string" && UUID.test(x)).slice(0, 20);
-      const { data: p } = await db.from("projects").select("id,suspendu,publie_html,actif_jusqua").eq("slug", String(b.slug || "")).maybeSingle();
-      if (!p?.publie_html || p.suspendu || !(Date.parse(p.actif_jusqua) > Date.now())) return json({ erreur: "Ce site n'est plus en ligne." }, 404);
+      const p = await siteOuvert(b.slug, "id"); if (!p) return json(FERME, 404);
       if (!cles.length) return json({ demandes: [] });
-      const { data: l } = await db.from("messages").select("id,suivi,type,champs,created_at,confirme_le,etape").eq("project_id", p.id).in("suivi", cles).order("id", { ascending: false });
+      const { data: l } = await db.from("messages").select("id,suivi,type,champs,created_at,confirme_le,etape,etat,annule_le,annule_par").eq("project_id", p.id).in("suivi", cles).order("id", { ascending: false });
       if (!l?.length) return b.action === "suivi" ? json({ demandes: [] }) : json({ erreur: "Cette discussion n'existe plus." }, 404);
       if (b.action === "suivi_ecrire") {
         const texte = String(b.texte ?? "").trim().slice(0, 1000); if (!texte) return json({ erreur: "Écrivez un message." }, 400);
         const { count } = await db.from("echanges").select("id", { count: "exact", head: true }).eq("message_id", l[0].id).eq("de", "client").gte("created_at", new Date(Date.now() - 86400000).toISOString());
         if ((count ?? 0) >= 40) return json({ erreur: "Trop de messages aujourd'hui. Réessayez demain." }, 429);
         const { data: e } = await db.from("echanges").insert({ message_id: l[0].id, de: "client", texte }).select("id").single().throwOnError();
-        ensuite(async () => { if (!(await dejaPrevenu(l[0].id, "client", e!.id))) await sonnePatron(p.id, l[0].type, l[0].champs, texte); });
-        // Demande mise à la corbeille : la réponse du client la fait revenir, mais l'heure rendue reste libre
-        const { data: jete } = await db.from("messages").select("supprime_le").eq("id", l[0].id).single();
-        if (jete?.supprime_le) await db.from("messages").update({ supprime_le: null, lu: false, ...(await heureLibre(l[0].id) ? { confirme_le: null, etape: null } : {}) }).eq("id", l[0].id).throwOnError();
+        ensuite(async () => { if (!(await dejaPrevenu(l[0].id, "client", e!.id))) await sonnePatron(p.id, l[0].type, l[0].champs, texte, await ipHash(req)); });
+        // Demande mise à la corbeille : la réponse du client la fait revenir, dans le même état (annulée reste annulée)
+        await db.from("messages").update({ supprime_le: null, lu: false }).eq("id", l[0].id).not("supprime_le", "is", null).throwOnError();
         return json({ ok: true });
       }
       const { data: e } = await db.from("echanges").select("id,message_id,de,texte,lu,auto,created_at").in("message_id", l.map((m) => m.id)).order("id").limit(1000);
@@ -284,8 +313,9 @@ Deno.serve(async (req) => {
       if (!r?.valeur?.jeton || r.valeur.jeton !== b.jeton) return json({ erreur: "Interdit." }, 403);
       const { data: m } = await db.from("messages").select("id").eq("id", Number(b.message) || 0).eq("project_id", b.projet).maybeSingle(), texte = String(b.texte ?? "").trim().slice(0, 1000);
       if (!m) return json({ erreur: "Demande introuvable." }, 404);
-      if ((b.confirme || b.etape) && await heureLibre(m.id)) return json({ erreur: "Ce rendez-vous avait été annulé. Reprenez d'abord l'heure dans « Messages »." }, 409);
-      if (b.confirme || b.etape) await db.from("messages").update({ ...(b.confirme || b.etape ? { confirme_le: new Date().toISOString() } : {}), ...(b.etape ? { etape: b.etape } : {}) }).eq("id", m.id).throwOnError();
+      // Seul, l'employé ne confirme jamais une commande dont le compte n'est pas juste, même si l'IA le lui dit
+      if (b.confirme && b.auto === true) { const { data: x } = await db.from("messages").select("type,controle,douteux").eq("id", m.id).single(); if (x?.douteux || (x?.controle ? x.controle.etat !== "ok" : x?.type === "commande")) return json({ erreur: "Le total de cette commande est à vérifier." }, 409); }
+      if ((b.confirme || b.etape) && !(await avance(m.id, b.etape))) return json(ANNULEE, 409);
       if (texte) {
         const { data: e } = await db.from("echanges").insert({ message_id: m.id, de: "patron", texte, auto: b.auto === true }).select("id").single().throwOnError();
         ensuite(async () => { if (b.confirme || b.etape || !(await dejaPrevenu(m.id, "patron", e!.id))) await sonneClient(m.id, texte); });
@@ -326,15 +356,29 @@ Deno.serve(async (req) => {
       const ids = [...titres.keys()];
       if (!ids.length) return json({ messages: [], non_lus: 0 });
       if (b.action === "supprimer_message") {
-        // Corbeille : effacé pour de bon au bout de 7 jours
-        await db.from("messages").update({ supprime_le: new Date().toISOString() }).eq("id", Number(b.message) || 0).in("project_id", ids).throwOnError();
-        return json({ ok: true });
+        // Trois raisons : « annuler » (le client est prévenu), « fait » (c'est terminé, on range), « faux » (fausse demande, sans e-mail)
+        const { data: m } = await db.from("messages").select("id,type,etat,suivi,champs,projects(publie_titre,title,fuseau),creneaux(fin,libre)").eq("id", Number(b.message) || 0).in("project_id", ids).maybeSingle();
+        if (!m) return json({ erreur: "Message introuvable." }, 404);
+        // deno-lint-ignore no-explicit-any
+        const x = m as any, h = new Date().toISOString(), avenir = (x.creneaux ?? []).some((c: any) => !c.libre && c.fin.slice(0, 16) > ici(new Date(), zone(x.projects?.fuseau))), vive = (m.type === "commande" || m.type === "reservation") && !["annulee", "terminee"].includes(m.etat);
+        // Un rendez-vous à venir n'est jamais juste « rangé » : il est annulé, et le client le voit
+        const motif = vive ? (["annuler", "fait", "faux"].includes(b.motif) ? b.motif : avenir ? "annuler" : "") : "";
+        const { data: fait } = await db.from("messages").update({ supprime_le: h, ...(motif === "annuler" || motif === "faux" ? { annule_le: h, annule_par: "patron" } : motif === "fait" ? { etape: "terminee" } : {}) }).eq("id", m.id).eq("etat", m.etat).select("id").throwOnError();
+        if (!fait?.length) return json({ erreur: "Cette demande vient de changer. Rechargez la page." }, 409);
+        if (motif === "annuler") {
+          const nom = nomDe(m.champs as Record<string, string>), texte = String(b.texte ?? "").trim().slice(0, 1000) || `Bonjour${nom ? " " + nom : ""}, nous sommes désolés : votre ${m.type === "commande" ? "commande" : "réservation"} est annulée. Répondez-nous ici pour trouver une autre solution.`;
+          await db.from("echanges").insert({ message_id: m.id, de: "patron", texte }).throwOnError();
+          if (b.sans_mail !== true) ensuite(() => sonneClient(m.id, texte));
+        }
+        return json({ ok: true, annulee: motif === "annuler" || motif === "faux" });
       }
       if (b.action === "restaurer_message") {
-        const { data: m } = await db.from("messages").update({ supprime_le: null }).eq("id", Number(b.message) || 0).in("project_id", ids).select("id").maybeSingle().throwOnError();
+        const { data: m } = await db.from("messages").update({ supprime_le: null }).eq("id", Number(b.message) || 0).in("project_id", ids).select("id,etat,annule_par").maybeSingle().throwOnError();
         if (!m) return json({ erreur: "Message introuvable." }, 404);
+        if (m.etat !== "annulee") return json({ ok: true, pris: false, etat: m.etat });
+        if (m.annule_par === "client") return json({ ok: true, pris: false, etat: "annulee", par: "client" });
         const { data: repris, error } = await db.rpc("reprendre_creneau", { p_message: m.id }); if (error) throw error;
-        return json({ ok: true, pris: repris === false });
+        return json({ ok: true, pris: repris === false, etat: repris === false ? "annulee" : "demandee" });
       }
       if (b.action === "repondre_message") {
         const texte = String(b.texte ?? "").trim().slice(0, 1000); if (!texte) return json({ erreur: "Écrivez un message." }, 400);
@@ -348,14 +392,21 @@ Deno.serve(async (req) => {
       }
       if (b.action === "confirmer_message") {
         const { data: m } = await db.from("messages").select("id").eq("id", Number(b.message) || 0).in("project_id", ids).maybeSingle();
-        if (m && b.oui !== false && await heureLibre(m.id)) return json({ erreur: "Ce rendez-vous avait été annulé. Reprenez d'abord l'heure." }, 409);
-        await db.from("messages").update({ confirme_le: b.oui === false ? null : new Date().toISOString() }).eq("id", Number(b.message) || 0).in("project_id", ids).throwOnError();
-        return json({ ok: true });
+        if (!m) return json({ erreur: "Message introuvable." }, 404);
+        if (b.oui === false) { await db.from("messages").update({ confirme_le: null, etape: null }).eq("id", m.id).is("annule_le", null).throwOnError(); return json({ ok: true }); }
+        if (!(await avance(m.id))) return json(ANNULEE, 409);
+        // Le message au client part seulement une fois la confirmation notée
+        const texte = String(b.texte ?? "").trim().slice(0, 1000); if (!texte) return json({ ok: true });
+        const { data: e } = await db.from("echanges").insert({ message_id: m.id, de: "patron", texte }).select("id,de,texte,lu,created_at").single().throwOnError();
+        if (b.sans_mail !== true) ensuite(() => sonneClient(m.id, texte));
+        return json({ ok: true, echange: e });
       }
       if (b.action === "etape_message") {
         if (!["prete", "terminee", null].includes(b.etape)) return json({ erreur: "Étape inconnue." }, 400);
-        await db.from("messages").update({ etape: b.etape }).eq("id", Number(b.message) || 0).in("project_id", ids).throwOnError();
-        return json({ ok: true });
+        const { data: m } = await db.from("messages").select("id").eq("id", Number(b.message) || 0).in("project_id", ids).maybeSingle();
+        if (!m) return json({ erreur: "Message introuvable." }, 404);
+        if (b.etape === null) { await db.from("messages").update({ etape: null }).eq("id", m.id).is("annule_le", null).throwOnError(); return json({ ok: true }); }
+        return await avance(m.id, b.etape) ? json({ ok: true }) : json(ANNULEE, 409);
       }
       if (b.action === "lus") {
         await db.from("messages").update({ lu: true }).in("project_id", ids).eq("lu", false).lte("id", Number(b.jusqua) || 0);
@@ -368,11 +419,11 @@ Deno.serve(async (req) => {
       const nonLus = (count ?? 0) + (rep ?? 0);
       if (b.compte) return json({ non_lus: nonLus });
       // Par paquets de 100 : « avant » donne la suite, plus ancienne
-      const avant = Number(b.avant) || 0, q = db.from("messages").select("id,project_id,type,champs,lu,created_at,confirme_le,etape,gere_decision,gere_note,supprime_le,suivi,controle,projects(slug),creneaux(libre)").in("project_id", ids);
+      const avant = Number(b.avant) || 0, q = db.from("messages").select("id,project_id,type,champs,lu,created_at,confirme_le,etape,gere_decision,gere_note,supprime_le,suivi,controle,etat,annule_le,annule_par,douteux,projects(slug),creneaux(libre,fin)").in("project_id", ids);
       const { data } = await (avant ? q.lt("id", avant) : q).order("id", { ascending: false }).limit(100).throwOnError();
       const { data: e } = data?.length ? await db.from("echanges").select("id,message_id,de,texte,lu,auto,created_at").in("message_id", data.map((m) => m.id)).order("id", { ascending: false }).limit(1000) : { data: [] };
       // deno-lint-ignore no-explicit-any
-      return json({ non_lus: nonLus, suite: data?.length === 100, messages: (data ?? []).map(({ projects, creneaux, ...m }: any) => ({ ...m, heure_libre: !!creneaux?.length && creneaux.every((x: any) => x.libre), slug: projects?.slug, site: titres.get(m.project_id), echanges: (e ?? []).filter((x) => x.message_id === m.id).reverse() })) });
+      return json({ non_lus: nonLus, suite: data?.length === 100, messages: (data ?? []).map(({ projects, creneaux, ...m }: any) => ({ ...m, heure_libre: m.etat === "annulee" && !!creneaux?.length, slug: projects?.slug, site: titres.get(m.project_id), echanges: (e ?? []).filter((x) => x.message_id === m.id).reverse() })) });
     }
 
     // Ce que la personne peut encore faire (affiché dans l'appli)
@@ -380,8 +431,8 @@ Deno.serve(async (req) => {
       if (!user) { const { data } = await db.from("reglages").select("valeur").eq("cle", "tarif").single(); return json({ connecte: false, tarif: data?.valeur }); }
       const { data, error } = await db.rpc("droits", { p_user: user.id, p_project: UUID.test(b.id ?? "") ? b.id : null });
       if (error) throw error;
-      const { data: p } = UUID.test(b.id ?? "") ? await db.from("projects").select("sans_envoi").eq("id", b.id).eq("owner", user.id).maybeSingle() : { data: null };
-      return json({ connecte: true, ...data, sans_envoi: !!p?.sans_envoi });
+      const { data: p } = UUID.test(b.id ?? "") ? await db.from("projects").select("sans_envoi,sans_envoi_motif,html").eq("id", b.id).eq("owner", user.id).maybeSingle() : { data: null };
+      return json({ connecte: true, ...data, sans_envoi: !!p?.sans_envoi && refus(p) === null });
     }
 
     if (b.action === "mes_projets") {
@@ -465,7 +516,7 @@ Deno.serve(async (req) => {
 
     if (b.action === "publier" || b.action === "retirer") {
       if (!UUID.test(b.id)) return json({ erreur: "Projet introuvable." }, 404);
-      const { data: p } = await db.from("projects").select("id,edit_token,html,title,status,slug,suspendu,owner,travail,actif_jusqua,fuseau,sans_envoi").eq("id", b.id).maybeSingle();
+      const { data: p } = await db.from("projects").select("id,edit_token,html,title,status,slug,suspendu,owner,travail,actif_jusqua,fuseau,sans_envoi,sans_envoi_motif,updated_at").eq("id", b.id).maybeSingle();
       if (!p || p.edit_token !== b.token) return json({ erreur: "Projet introuvable." }, 404);
       if (b.action === "retirer") {
         await db.from("projects").update({ publie_html: null, publie_le: null }).eq("id", p.id);
@@ -479,8 +530,11 @@ Deno.serve(async (req) => {
       const slug = String(b.slug || p.slug || "").toLowerCase();
       if (!/^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/.test(slug)) return json({ erreur: "L'adresse doit faire 3 à 40 caractères : lettres sans accent, chiffres et tirets." }, 400);
       // Avant de payer ou de mettre en ligne : les commandes doivent arriver au commerçant
-      if (b.sans_envoi === true && user.id === p.owner) await db.from("projects").update({ sans_envoi: true }).eq("id", p.id).throwOnError();
-      else if (!p.sans_envoi) { const m = envoisManquants(p.html); if (m) return json({ erreur: m, reparer: true }, 409); }
+      // Le téléphone a passé une commande d'essai sur une version précise : c'est celle-là, et pas une autre, qui part en ligne
+      if (b.vu && Date.parse(b.vu) !== Date.parse(p.updated_at)) return json({ erreur: "Votre site a changé pendant la vérification. Touchez de nouveau le bouton.", change: true }, 409);
+      if (b.sans_envoi === true && user.id === p.owner) { const motif = envoisManquants(p.html) ?? ""; await db.from("projects").update({ sans_envoi: true, sans_envoi_motif: motif }).eq("id", p.id).throwOnError(); }
+      else { const m = refus(p); if (m) return json({ erreur: m, reparer: true }, 409); }
+      const verifie = await empreinte(p.html);
       // L'heure du commerce est celle du téléphone du propriétaire, notée une seule fois
       if (!p.fuseau && b.fuseau) await db.from("projects").update({ fuseau: zone(b.fuseau) }).eq("id", p.id);
       // Mise en ligne réservée aux projets payés (l'administrateur publie gratuitement)
@@ -488,14 +542,14 @@ Deno.serve(async (req) => {
       if (!(Date.parse(actif) > Date.now())) {
         const { data: d } = await db.rpc("droits", { p_user: user.id, p_project: null });
         if (!d?.admin) {
-          const { error } = await db.from("projects").update({ slug, owner: user.id }).eq("id", p.id);
+          const { error } = await db.from("projects").update({ slug, owner: user.id, verifie }).eq("id", p.id);
           if (error?.code === "23505") return json({ erreur: "Cette adresse est déjà prise. Choisissez-en une autre." }, 409);
           return json({ erreur: "Votre adresse est réservée. Il reste à régler la mise en ligne.", payer: true }, 402);
         }
         actif = "2999-01-01T00:00:00Z";
       }
       const le = new Date().toISOString();
-      const { error } = await db.from("projects").update({ slug, publie_html: p.html, publie_titre: p.title, publie_le: le, actif_jusqua: actif, owner: user.id }).eq("id", p.id);
+      const { error } = await db.from("projects").update({ slug, publie_html: p.html, publie_titre: p.title, publie_le: le, actif_jusqua: actif, owner: user.id, verifie }).eq("id", p.id);
       if (error?.code === "23505") return json({ erreur: "Cette adresse est déjà prise. Choisissez-en une autre." }, 409);
       if (error) throw error;
       return json({ ok: true, slug, publie_le: le });

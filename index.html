@@ -194,8 +194,8 @@ nav.bar button[aria-current=page] svg{filter:drop-shadow(0 3px 3px var(--ombre))
   <button type="button" data-go="messages"><span class="ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg><span class="bulle hidden" id="bulle"></span></span>Messages</button>
   <button type="button" data-go="compte"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/></svg>Compte</button>
 </nav>
-<script src="cadre.js?v=12"></script>
-<script src="outils.js?v=13"></script>
+<script src="cadre.js?v=13"></script>
+<script src="outils.js?v=14"></script>
 <script src="styles.js?v=1"></script>
 <script src="legal.js?v=2"></script>
 <script>
@@ -1103,13 +1103,13 @@ async function ecranMessages() {
     return { ch, nom: v(/^(pr[ée]nom|nom)/i), date: v(/date|jour/i), heure: v(/heure|moment|cr[ée]neau/i), mail: ch.map(([, x]) => x).find((x) => /^\S+@\S+\.\S+$/.test(x)), tel: ch.filter(([k]) => /t[ée]l|portable|mobile|num[ée]ro/i.test(k)).map(([, x]) => x).find((x) => /^\+?[\d .()-]{8,20}$/.test(x)) };
   };
   // Total envoyé par le téléphone du client, comparé par le serveur aux prix du site
-  const totalVu = (m) => { const c = m.controle, e = (n) => euros(Math.round(n * 100)); return !c ? "" : c.etat === "bas" ? `<p class="gere avous" role="alert">⚠️ <b>Total trop bas.</b> Le client a envoyé ${e(c.recu)}, vos prix donnent ${e(c.attendu)}. Vérifiez avant de confirmer.</p>` : c.etat === "absent" ? `<p class="gere avous" role="alert">⚠️ <b>Pas de total.</b> La commande est arrivée sans total${c.attendu ? `, vos prix donnent ${e(c.attendu)}` : ""}. Vérifiez avant de confirmer.</p>` : c.etat === "suspect" ? `<p class="gere avous" role="alert">⚠️ ${esc(c.note || "Vérifiez avant de confirmer.")}</p>` : c.etat === "haut" ? `<p class="gere">ℹ️ Vos prix donnent ${e(c.attendu)}, le client a envoyé ${e(c.recu)}. Livraison ou supplément ?</p>` : c.etat === "ok" ? `<p class="note" style="margin:8px 0 0">✓ Total vérifié avec vos prix</p>` : `<p class="note" style="margin:8px 0 0">Total calculé sur le téléphone du client : vérifiez-le avant de confirmer.</p>`; };
+  const totalVu = (m) => { const c = m.controle, e = (n) => euros(Math.round(n * 100)); return !c ? "" : c.etat === "bas" ? `<p class="gere avous" role="alert">⚠️ <b>Total trop bas.</b> Le client a envoyé ${e(c.recu)}, vos prix donnent ${e(c.attendu)}. Vérifiez avant de confirmer.</p>` : c.etat === "absent" ? `<p class="gere avous" role="alert">⚠️ <b>Pas de total.</b> La commande est arrivée sans total${c.attendu ? `, vos prix donnent ${e(c.attendu)}` : ""}. Vérifiez avant de confirmer.</p>` : c.etat === "suspect" ? `<p class="gere avous" role="alert">⚠️ ${esc(c.note || "Vérifiez avant de confirmer.")}</p>` : c.etat === "haut" ? `<p class="gere">ℹ️ Vos prix donnent ${e(c.attendu)}, le client a envoyé ${e(c.recu)}. Livraison ou supplément ?</p>` : c.etat === "ok" ? `<p class="note" style="margin:8px 0 0">✓ Total vérifié avec vos prix</p>` : c.note ? `<p class="gere avous" role="alert">⚠️ ${esc(c.note)}</p>` : `<p class="note" style="margin:8px 0 0">Total calculé sur le téléphone du client : vérifiez-le avant de confirmer.</p>`; };
   const carte = (m) => {
     if (m.supprime_le) return `<article class="msg jete" data-id="${m.id}"><p style="margin:0"><b>${TYPES[m.type] || "Message"}</b> de ${esc(infos(m).nom || court(m))} dans la corbeille.</p><div class="act"><button type="button" data-remettre>Remettre</button></div></article>`;
     const { ch, mail, tel } = infos(m);
-    return `<article class="msg ${m.lu ? "" : "neuf"}" data-id="${m.id}"><header><span><b>${TYPES[m.type] || "Message"}</b>${m.confirme_le ? ' <em class="ok1">✓ Confirmée</em>' : ""}${m.etape ? ` <em class="ok1">${m.etape === "prete" ? "🎁 Prête" : "✓ Terminée"}</em>` : ""}<br>${esc(m.site)}</span><time>${new Date(m.created_at).toLocaleString("fr-FR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</time></header>
-    <dl>${ch.map(([k, x]) => `<div><dt>${esc(k)}</dt><dd>${esc(x)}</dd></div>`).join("")}</dl>${totalVu(m)}${m.gere_decision && m.gere_decision !== "rien" ? `<p class="gere ${m.gere_decision === "laisser" ? "avous" : ""}">🙋 <b>${m.gere_decision === "laisser" ? "Votre employé vous la laisse." : "Votre employé s'en est occupé."}</b> ${esc(m.gere_note || "")}</p>` : ""}${m.heure_libre ? '<p class="gere avous">🕒 <b>Rendez-vous annulé.</b> Vous l\'aviez mis à la corbeille : son heure est libre pour un autre client.</p>' : ""}${fil(m)}
-    <div class="act">${m.heure_libre ? '<button type="button" class="conf" data-remettre>Reprendre cette heure</button>' : aConfirmer(m) && !m.confirme_le ? `<button type="button" class="conf" data-conf>✓ Confirmer la ${m.type === "commande" ? "commande" : "réservation"}</button>` : ""}${aConfirmer(m) && m.confirme_le && m.etape !== "terminee" ? `<button type="button" data-etape="${m.type === "commande" && !m.etape ? "prete" : "terminee"}">${m.type === "commande" && !m.etape ? "🎁 C'est prêt" : m.type === "commande" ? "✓ Remise au client" : "✓ Terminée"}</button>` : ""}${tel ? `<a href="tel:${esc(tel.replace(/[^\d+]/g, ""))}">Appeler</a>` : ""}${mail ? `<a href="mailto:${esc(mail)}">Répondre</a>` : ""}<button type="button" data-sup>Supprimer</button></div></article>`;
+    return `<article class="msg ${m.lu ? "" : "neuf"}" data-id="${m.id}"><header><span><b>${TYPES[m.type] || "Message"}</b>${m.etat === "annulee" ? " <em>❌ Annulée</em>" : m.confirme_le ? ' <em class="ok1">✓ Confirmée</em>' : ""}${m.etape ? ` <em class="ok1">${m.etape === "prete" ? "🎁 Prête" : "✓ Terminée"}</em>` : ""}<br>${esc(m.site)}</span><time>${new Date(m.created_at).toLocaleString("fr-FR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</time></header>
+    <dl>${ch.map(([k, x]) => `<div><dt>${esc(k)}</dt><dd>${esc(x)}</dd></div>`).join("")}</dl>${totalVu(m)}${m.gere_decision && m.gere_decision !== "rien" ? `<p class="gere ${m.gere_decision === "laisser" ? "avous" : ""}">🙋 <b>${m.gere_decision === "laisser" ? "Votre employé vous la laisse." : "Votre employé s'en est occupé."}</b> ${esc(m.gere_note || "")}</p>` : ""}${m.etat === "annulee" ? `<p class="gere avous">❌ <b>${m.type === "commande" ? "Commande annulée" : "Rendez-vous annulé"} ${m.annule_par === "client" ? "par votre client" : "par vous"}.</b> ${m.heure_libre ? "Son heure est libre pour un autre client." : ""}</p>` : ""}${m.douteux ? '<p class="gere avous">⚠️ <b>Arrivée pendant une rafale de messages.</b> Vérifiez que c\'est un vrai client.</p>' : ""}${fil(m)}
+    <div class="act">${m.etat === "annulee" ? (m.annule_par === "client" ? "" : `<button type="button" class="conf" data-remettre>${m.heure_libre ? "Reprendre cette heure" : "Reprendre la commande"}</button>`) : aConfirmer(m) && !m.confirme_le ? `<button type="button" class="conf" data-conf>✓ Confirmer la ${m.type === "commande" ? "commande" : "réservation"}</button>` : ""}${aConfirmer(m) && m.confirme_le && m.etape !== "terminee" ? `<button type="button" data-etape="${m.type === "commande" && !m.etape ? "prete" : "terminee"}">${m.type === "commande" && !m.etape ? "🎁 C'est prêt" : m.type === "commande" ? "✓ Remise au client" : "✓ Terminée"}</button>` : ""}${tel ? `<a href="tel:${esc(tel.replace(/[^\d+]/g, ""))}">Appeler</a>` : ""}${mail ? `<a href="mailto:${esc(mail)}">Répondre</a>` : ""}<button type="button" data-sup>Supprimer</button></div></article>`;
   };
   const brouillons = {};
   const fil = (m) => `<div class="fil2">${(m.echanges || []).map((x) => `<div class="bul ${x.de === "patron" ? "moi" : "ia"}">${esc(x.texte)}${x.auto ? '<small class="parlui">par votre employé</small>' : ""}</div>`).join("")}</div><form class="ecrire" data-ecrire><textarea class="champ" rows="1" maxlength="1000" placeholder="Écrire à ${esc(infos(m).nom || "votre client")}" aria-label="Écrire au client">${esc(brouillons[m.id] || "")}</textarea><button class="go" aria-label="Envoyer">${IC.send}</button></form>`;
@@ -1129,16 +1129,21 @@ async function ecranMessages() {
     }; }
     if ($("#corb")) $("#corb").onclick = () => { corbeille = !corbeille; dessine(); };
   };
+  // Supprimer une demande en cours : le client doit savoir où il en est
+  const pourquoi = (m) => new Promise((ok) => {
+    const g = document.createElement("dialog"), nom = infos(m).nom, quoiEst = m.type === "commande" ? "commande" : "réservation"; let r = null; g.className = "dconf";
+    g.innerHTML = `<h2>Supprimer cette ${quoiEst}</h2><p class="lab">Que voulez-vous faire ?</p><div class="dact"><button type="button" class="go" data-m="annuler">L'annuler et prévenir ${esc(nom || "le client")}</button><button type="button" class="pill mid" data-m="fait">C'est terminé, la ranger</button><button type="button" class="pill mid" data-m="faux">Fausse demande, sans e-mail</button><button type="button" class="link" data-m="">Garder</button></div>`;
+    g.onclick = (e) => { const b = e.target.closest("[data-m]"); if (b) { r = b.dataset.m ? { motif: b.dataset.m } : null; g.close(); } };
+    g.onclose = () => { g.remove(); ok(r); }; document.body.append(g); g.showModal();
+  });
   const confirmer = (m) => {
     const { nom, date, heure, mail, tel } = infos(m), g = document.createElement("dialog"); g.className = "dconf";
     g.innerHTML = `<h2>Confirmer à ${esc(nom || "votre client")}</h2><p class="lab">Relisez le message, puis choisissez comment l'envoyer.</p><textarea class="champ" rows="5" aria-label="Message au client"></textarea><div class="dact"><button type="button" class="go" data-par="appli">Envoyer dans l'appli</button>${tel ? '<button type="button" class="pill mid" data-par="sms">Aussi par SMS</button>' : ""}${mail ? '<button type="button" class="pill mid" data-par="mail">Aussi par e-mail</button>' : ""}<p class="lab" style="margin:0">Dans l'appli, votre client reçoit aussi un e-mail automatique${mail ? "" : " s'il a donné son adresse. Ici il n'a laissé qu'un téléphone : le SMS est plus sûr"}.</p><button type="button" class="link" data-par="">Annuler</button></div>`;
     const t = g.querySelector("textarea"); t.value = `Bonjour${nom ? " " + nom : ""}, votre ${m.type === "commande" ? "commande" : "réservation"} chez ${court(m)} est bien confirmée${date ? " pour le " + date : ""}${date && heure ? " (" + heure.toLowerCase() + ")" : ""}. Merci et à bientôt !`;
     g.onclick = (e) => {
       const b = e.target.closest("[data-par]"); if (!b) return; const par = b.dataset.par, dit = t.value.trim(), x = encodeURIComponent(dit + "\n\nPour me répondre : " + lienSite(m.slug) + "#suivi=" + m.suivi); if (par && !dit) return; g.close(); if (!par) return;
-      repondre(m, dit, par === "mail").then(dessine).catch(() => { brouillons[m.id] = dit; dessine(); toast("Message non envoyé dans l'appli. Il est gardé en bas de la commande."); });
-      m.confirme_le = new Date().toISOString(); dessine();
-      const note = () => publier({ action: "confirmer_message", message: m.id, projets: mesRefs() });
-      note().catch(() => pause(2000).then(note)).catch(() => { m.confirme_le = null; dessine(); toast("La confirmation n'a pas été notée ici, réessayez."); });
+      // La confirmation d'abord, le message ensuite : jamais « confirmé » pour une demande annulée entre-temps
+      publier({ action: "confirmer_message", message: m.id, texte: dit, sans_mail: par === "mail", projets: mesRefs() }).then((r) => { m.confirme_le = new Date().toISOString(); m.etat = "confirmee"; if (r.echange) (m.echanges ||= []).push(r.echange); dessine(); }, (x) => { brouillons[m.id] = dit; dessine(); alert(x.final ? x.message : "La confirmation n'est pas partie. Votre message est gardé en bas de la commande, réessayez."); });
       if (par !== "appli") location.href = par === "sms" ? `sms:${tel.replace(/[^\d+]/g, "")}?&body=${x}` : `mailto:${mail}?subject=${encodeURIComponent("Votre " + quoi(m) + " chez " + court(m))}&body=${x}`;
     };
     g.onclose = () => g.remove(); document.body.append(g); g.showModal();
@@ -1154,7 +1159,7 @@ async function ecranMessages() {
   const relance = setInterval(async () => {
     if (v !== tour || !$("#mliste")) return clearInterval(relance);
     if (document.hidden || $("dialog[open]")) return;
-    try { const n = await publier({ action: "messages", projets: mesRefs() }); if (v !== tour) return; if (d.plus && n.messages.length) { const bas = n.messages.at(-1).id; n.messages.push(...d.messages.filter((m) => m.id < bas)); } const s = (z) => JSON.stringify(z.map((m) => [m.id, m.confirme_le, m.etape, m.gere_note, m.supprime_le, m.heure_libre, (m.echanges || []).length])); if (s(n.messages) !== s(d.messages)) { const f = new Set(d.messages.filter((m) => m.frais && m.supprime_le).map((m) => m.id)); n.messages.forEach((m) => { if (f.has(m.id) && m.supprime_le) m.frais = true; }); d.messages = n.messages; if (!d.plus) d.suite = n.suite; dessine(); } if (n.non_lus) lus(); } catch {}
+    try { const n = await publier({ action: "messages", projets: mesRefs() }); if (v !== tour) return; if (d.plus && n.messages.length) { const bas = n.messages.at(-1).id; n.messages.push(...d.messages.filter((m) => m.id < bas)); } const s = (z) => JSON.stringify(z.map((m) => [m.id, m.confirme_le, m.etape, m.gere_note, m.supprime_le, m.etat, (m.echanges || []).length])); if (s(n.messages) !== s(d.messages)) { const f = new Set(d.messages.filter((m) => m.frais && m.supprime_le).map((m) => m.id)); n.messages.forEach((m) => { if (f.has(m.id) && m.supprime_le) m.frais = true; }); d.messages = n.messages; if (!d.plus) d.suite = n.suite; dessine(); } if (n.non_lus) lus(); } catch {}
   }, 15000);
   $("#mliste").onclick = async (e) => {
     const b = e.target.closest("[data-sup],[data-remettre],[data-conf],[data-etape]"); if (!b) return;
@@ -1162,13 +1167,13 @@ async function ecranMessages() {
     if ("conf" in b.dataset) return confirmer(m);
     if (b.dataset.etape) {
       const n = b.dataset.etape, { nom } = infos(m); b.disabled = true;
-      try { await publier({ action: "etape_message", message: m.id, etape: n, projets: mesRefs() }); m.etape = n; if (n === "prete") await repondre(m, `Bonjour${nom ? " " + nom : ""}, votre commande chez ${court(m)} est prête. À très vite !`); toast(n === "prete" ? "Votre client est prévenu." : "C'est noté."); }
-      catch { toast(m.etape === n ? "C'est noté, mais le message n'est pas parti. Écrivez-lui juste au-dessus." : "Connexion impossible, réessayez."); }
+      try { await publier({ action: "etape_message", message: m.id, etape: n, projets: mesRefs() }); m.etape = m.etat = n; if (n === "prete") await repondre(m, `Bonjour${nom ? " " + nom : ""}, votre commande chez ${court(m)} est prête. À très vite !`); toast(n === "prete" ? "Votre client est prévenu." : "C'est noté."); }
+      catch (x) { toast(x.final ? x.message : m.etape === n ? "C'est noté, mais le message n'est pas parti. Écrivez-lui juste au-dessus." : "Connexion impossible, réessayez."); }
       return dessine();
     }
-    const jette = "sup" in b.dataset; b.disabled = true;
-    try { const r = await publier({ action: jette ? "supprimer_message" : "restaurer_message", message: m.id, projets: mesRefs() }); m.supprime_le = jette ? new Date().toISOString() : null; m.frais = jette; if (!jette) { m.heure_libre = !!r.pris; if (r.pris) toast("Cette heure a été prise par un autre client. Proposez-en une autre."); } dessine(); }
-    catch { b.disabled = false; toast("Connexion impossible, réessayez."); }
+    const jette = "sup" in b.dataset, choix = jette && aConfirmer(m) && !["annulee", "terminee"].includes(m.etat) ? await pourquoi(m) : {}; if (!choix) return; b.disabled = true;
+    try { const r = await publier({ action: jette ? "supprimer_message" : "restaurer_message", message: m.id, ...choix, projets: mesRefs() }); m.supprime_le = jette ? new Date().toISOString() : null; m.frais = jette; if (jette && r.annulee) { m.etat = "annulee"; m.annule_par = "patron"; m.confirme_le = m.etape = null; m.heure_libre = m.type === "reservation"; } if (!jette) { if (r.etat) { m.etat = r.etat; m.heure_libre = r.etat === "annulee" && m.type === "reservation"; } if (r.pris) toast("Cette heure a été prise par un autre client. Proposez-en une autre."); } dessine(); }
+    catch (x) { b.disabled = false; toast(x.final ? x.message : "Connexion impossible, réessayez."); }
   };
   if (d.non_lus) lus();
 }
@@ -1229,6 +1234,7 @@ function blocEnLigne(p, moi, info) {
   /* Fausse commande avant la mise en ligne : si elle n'arrive pas, on répare au lieu de vendre un site qui perd des clients */
   const essaie = async (b, suite) => {
     const mot0 = b.textContent; b.disabled = true; b.textContent = "Je passe une commande d'essai…"; dit(""); $("#repare")?.remove();
+    const a = await voir(p.id).catch(() => null); if (a?.html) { p.html = a.html; p.updated_at = a.updated_at; }
     const [s, dr] = await Promise.all([controler(p.html || "").catch(() => null), publier({ action: "droits", id: p.id }).catch(() => ({}))]); if (!b.isConnected) return; b.disabled = false; b.textContent = mot0;
     if (s?.perdus.length && !dr.sans_envoi) return repare(b, s.perdus, suite);
     if (s?.arrives.length) toast("✓ Demande d'essai : elle vous arrive bien.");
@@ -1273,7 +1279,7 @@ function blocEnLigne(p, moi, info) {
       try { const d = await caisse({ action: "payer", id: p.id }); if (d.url) { location.href = d.url; return; } ecranApercu(p.id); }
       catch (e) { if (e.connexion) return ecranConnexion("p/" + p.id); b.disabled = false; b.textContent = "Mettre en ligne"; dit(e.final ? e.message : "Connexion impossible, réessayez."); }
     };
-    $("#valider").onclick = () => essaie($("#valider"), (sans) => agir($("#valider"), "Mise en ligne…", { action: "publier", ...(sans ? { sans_envoi: true } : {}), slug: enAdresse($("#adr").value), fuseau: Intl.DateTimeFormat().resolvedOptions().timeZone }, (d) => { blocEnLigne({ ...p, slug: d.slug, publie_le: d.publie_le }, moi, `Votre ${mot} est en ligne !`); $("#parcours")?.scrollIntoView({ block: "center", behavior: "smooth" }); }, payer));
+    $("#valider").onclick = () => essaie($("#valider"), (sans) => agir($("#valider"), "Mise en ligne…", { action: "publier", vu: p.updated_at, ...(sans ? { sans_envoi: true } : {}), slug: enAdresse($("#adr").value), fuseau: Intl.DateTimeFormat().resolvedOptions().timeZone }, (d) => { blocEnLigne({ ...p, slug: d.slug, publie_le: d.publie_le }, moi, `Votre ${mot} est en ligne !`); $("#parcours")?.scrollIntoView({ block: "center", behavior: "smooth" }); }, payer));
     return;
   }
   let url = lienSite(p.slug); const retard = Date.parse(p.updated_at) > Date.parse(p.publie_le);
@@ -1297,7 +1303,7 @@ function blocEnLigne(p, moi, info) {
   $("#gerer").onclick = async () => { $("#gerer").disabled = true; try { location.href = (await caisse({ action: "gerer", id: p.id })).url; } catch (e) { $("#gerer").disabled = false; dit(e.message); } };
   if (/Imagine\.donnees/.test(p.html)) surveiller(p, moi);
   $("#partage").onclick = () => envoieLe(p, url, $("#partage"));
-  if (retard) $("#maj").onclick = () => essaie($("#maj"), (sans) => agir($("#maj"), "Mise à jour…", { action: "publier", ...(sans ? { sans_envoi: true } : {}) }, (d) => blocEnLigne({ ...p, publie_le: d.publie_le }, moi, `Votre ${mot} est à jour.`)));
+  if (retard) $("#maj").onclick = () => essaie($("#maj"), (sans) => agir($("#maj"), "Mise à jour…", { action: "publier", vu: p.updated_at, ...(sans ? { sans_envoi: true } : {}) }, (d) => blocEnLigne({ ...p, publie_le: d.publie_le }, moi, `Votre ${mot} est à jour.`)));
   let sur = false;
   $("#retirer").onclick = () => {
     // Retirer le site n'arrête pas le paiement : la personne choisit en le sachant
@@ -1725,7 +1731,7 @@ async function retourPaiement() {
   tour++; const v = tour;
   $("#view").innerHTML = '<div class="top"><p class="kicker">Paiement</p><h1 style="font-size:28px">Je vérifie votre paiement…</h1></div><p class="note" role="status">Quelques secondes.</p>';
   for (let i = 0; i < 6; i++) {
-    try { const d = await caisse({ action: "verifier", session }); if (d.paye) { await synchro().catch(() => {}); toast("Merci ! C'est en ligne."); location.hash = "#p/" + d.projet; return; } } catch (e) { if (e.final && !/réessayez/.test(e.message)) break; }
+    try { const d = await caisse({ action: "verifier", session }); if (d.paye) { await synchro().catch(() => {}); toast(d.attente ? "Paiement reçu. Il reste à toucher « Mettre en ligne » : votre site a changé depuis sa vérification." : "Merci ! C'est en ligne."); location.hash = "#p/" + d.projet; return; } } catch (e) { if (e.final && !/réessayez/.test(e.message)) break; }
     await pause(2500); if (v !== tour) return;
   }
   $("#view").innerHTML = '<div class="top"><h1 style="font-size:28px">Paiement non confirmé</h1></div><p class="note">Si votre carte a été débitée, votre projet sera mis en ligne dans quelques minutes. Ne payez pas une deuxième fois.</p><div class="foot"><button class="go" type="button" onclick="location.hash=\'#projets\'">Voir mes projets</button></div>';

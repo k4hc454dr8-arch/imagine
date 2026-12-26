@@ -147,6 +147,7 @@
       if (nom === "agenda") return rdv.slice();
       if (nom === "envoyer" && a.type === "reservation" && a.creneau) { const c = a.creneau, avec = String(c.avec || "").toLowerCase(), t = Date.parse(c.debut + "Z"), f = (x) => new Date(x).toISOString().slice(0, 16); if (t) rdv.push({ avec, debut: f(t), fin: f(t + (c.duree || 30) * 60000) }); }
       if (nom === "envoyer" && a.libere) rdv = rdv.filter((x) => !(x.debut === a.libere.debut && x.avec === String(a.libere.avec || "").toLowerCase()));
+      if (nom === "envoyer" && cle === "controle") return new Promise((ok) => setTimeout(() => ok({ ok: true }), 700)); // le temps de voir si le site dit merci trop tôt
       if (nom === "envoyer") { info(enLigne ? "Ceci est l'aperçu : rien n'a été envoyé. Pour un vrai essai, touchez « Ouvrir mon vrai site »." : "Aperçu : une fois le site en ligne, cet envoi arrivera dans « Messages »."); return { ok: true }; }
       if (nom === "moi") return b.co ? MOI : null;
       if (nom === "connecter") { if (!b.co) info("Aperçu : vous êtes connecté sous le nom « Vous ». En ligne, chaque visiteur aura son compte."); b.co = true; garde(); return MOI; }
@@ -163,18 +164,18 @@
 
   /* Même règle que supabase/functions/publier/envois.ts : ce site perdrait-il des commandes ? */
   window.envoisManquants = function (html) {
-    const coord = /type=\\?["']?(?:tel|email)\b/i.test(html), joint = /Imagine\s*(?:\?\.|\.)\s*envoyer\b/.test(html);
-    if (/ceci est une d[ée]monstration|paiement simul[ée]|commande simul[ée]e|aucune commande r[ée]elle/i.test(html)) return "Ce site dit à vos clients que c'est une démonstration.";
-    if (joint) return null;
-    if (/(?:finaliser|confirmer|valider|passer) (?:la |ma |votre )?commande/i.test(html) || coord && /panier|cr[ée]neau/i.test(html)) return "Les commandes de ce site ne vous arriveraient pas en entier.";
-    return coord && !/<form\b/i.test(html) ? "Les demandes de ce site ne vous arriveraient pas." : null;
+    const code = html.replace(/\/\*[\s\S]*?\*\/|<!--[\s\S]*?-->/g, " "), bouton = (mots) => new RegExp("<button\\b[^>]*>(?:<(?!/button)[^>]*>|[^<]){0,80}?(?:" + mots + ")", "i").test(code);
+    if (/ceci est une d[ée]monstration|paiement simul[ée]|commande simul[ée]e|aucune commande r[ée]elle/i.test(code)) return "Ce site dit à vos clients que c'est une démonstration.";
+    if (/Imagine\s*(?:\?\.|\.)\s*(?:envoyer|formulaire)\b/.test(code)) return null;
+    if (bouton("(?:finaliser|confirmer|valider|passer) (?:la |ma |votre )?commande|commander|panier")) return "Les commandes de ce site ne vous arriveraient pas.";
+    return /type=\\?["']?(?:tel|email)\b/i.test(code) && bouton("envoyer|r[ée]server|contacter|demander|devis|inscri|[ée]crire") ? "Les demandes de ce site ne vous arriveraient pas." : null;
   };
   // Ce que l'IA doit faire pour réparer
   window.GUIDE_ENVOI = [
-    "Chaque commande, réservation, devis, inscription ou message doit partir avec await window.Imagine.envoyer(type, champs). type : 'commande', 'reservation', 'devis', 'inscription' ou 'contact'. champs : textes simples, avec Nom et Téléphone ou E-mail.",
-    "Pour une commande, champs contient aussi Articles (une ligne « 2 × Nom exact – 10 € » par produit, avec la taille ou l'option) et Total, frais de livraison compris.",
-    "Le message de réussite s'affiche et le panier se vide seulement après le await. Dans le catch : un message d'erreur qui invite à réessayer, sans rien effacer.",
-    "Enlève toute mention de démonstration ou de paiement simulé. Écris « demande envoyée » : c'est le propriétaire qui confirme.",
+    "Remplace le formulaire fautif par le bloc fourni par Imagine : un élément vide <div id=\"commande\"></div>, puis window.Imagine.formulaire(element, options) à chaque affichage de cette page. Il demande Nom et Téléphone ou E-mail, fait le total, envoie, et affiche la réussite ou l'erreur. N'écris ni formulaire, ni message de réussite à côté.",
+    "options : { type: 'commande', 'reservation', 'devis', 'inscription' ou 'contact' ; articles: () => [{ nom, option, quantite, prix }] lus dans le panier (nom exact de la fiche) ; livraison: () => prix ou 0 ; champs: [{ nom, type: 'texte', 'long', 'date', 'heure', 'nombre' ou 'choix', choix: [], obligatoire: true }] pour les autres questions ; creneau: () => ({ avec, debut, duree }) pour un rendez-vous ; infos: () => ({ Prestation: '…' }) ; apres: () => vider le panier et réafficher }.",
+    "Quand le panier change pendant que le bloc est affiché, appelle la fonction actualiser() renvoyée par Imagine.formulaire.",
+    "Enlève toute mention de démonstration ou de paiement simulé.",
   ];
 
   /* Contrôle automatique : ouvre le site dans un cadre invisible, touche ses boutons et note les erreurs. */

@@ -1,7 +1,7 @@
 /* Affiche un site créé par Imagine dans un cadre isolé.
    Le cadre n'a pas accès à la page qui l'entoure ; sa mémoire (localStorage) est gardée ici, séparée pour chaque site. */
 (function () {
-  const DANS = function (init, branche, controle) {
+  const DANS = function (init, controle) {
     const mem = (o, dit) => ({
       getItem: (k) => (Object.prototype.hasOwnProperty.call(o, k) ? o[k] : null),
       setItem: (k, v) => { o[k] = String(v); dit(o); },
@@ -31,7 +31,7 @@
       if (c) c.scrollIntoView({ behavior: "smooth" }); else if (!id || id === "top") scrollTo({ top: 0, behavior: "smooth" });
     });
     // Fonctions offertes au site ; le travail est fait par la page Imagine qui l'entoure (voir outils.js)
-    let n = 0, auto = null, partis = 0; const attente = {};
+    let n = 0, partis = 0; const attente = {}, recus = [];
     const demande = (nom, args, delai) => new Promise((ok, non) => {
       if (nom === "envoyer" || nom === "ajouter") partis++;
       const id = ++n; attente[id] = [ok, non];
@@ -39,7 +39,7 @@
       parent.postMessage({ imagine: "demande", id, nom, args: a }, "*");
       if (delai) setTimeout(() => { if (attente[id]) { delete attente[id]; non(new Error("Pas de réponse, réessayez.")); } }, delai);
     });
-    const envoyer = (type, champs, o) => { clearTimeout(auto); auto = null; return demande("envoyer", { type: String(type || "message"), champs, creneau: o && o.creneau, libere: o && o.libere }, 20000); };
+    const envoyer = (type, champs, o) => { recus.push({ type: String(type || "message"), champs: champs || {}, libere: o && o.libere }); return demande("envoyer", { type: String(type || "message"), champs, creneau: o && o.creneau, libere: o && o.libere }, 20000); };
     /* Partage à plusieurs : l'appli donne lire() et ecrire(etat), le reste se fait ici.
        base = dernière version commune connue ; elle sert à fusionner sans perdre les changements de chacun. */
     const objet = (x) => x && typeof x === "object" && !Array.isArray(x);
@@ -133,7 +133,7 @@
       });
     })();
     Object.defineProperty(window, "Imagine", { value: Object.freeze({
-      envoyer, carte: (el, adresse) => carte(el, adresse),
+      envoyer, formulaire: (el, o) => formulaire(el, o), carte: (el, adresse) => carte(el, adresse),
       compte: Object.freeze({ moi: () => demande("moi", {}, 20000), connecter: () => demande("connecter", {}, 0), sortir: () => demande("sortir", {}, 20000) }),
       donnees: Object.freeze({
         ajouter: (collection, objet, options) => demande("ajouter", { collection, objet, options }, 20000),
@@ -149,6 +149,67 @@
       const d = e.data; if (e.source !== parent || !d || d.imagine !== "recu" || !attente[d.id]) return;
       const [ok, non] = attente[d.id]; delete attente[d.id]; d.erreur ? non(new Error(d.erreur)) : ok(d.r);
     });
+    /* Le bloc de commande, réservation, devis ou contact fourni par Imagine. Le site dit seulement ce qu'il vend ; ici on demande de quoi répondre,
+       on fait le compte, on envoie, et on ne dit « envoyé » qu'une fois la demande vraiment arrivée. */
+    const saisies = {}, argent = (x) => { const t = String(x ?? "").replace(/[\s€]|euros?/gi, "").replace(",", "."); return /^\d+(\.\d+)?$/.test(t) ? Number(t) : null; };
+    const formulaire = (el, o) => {
+      if (!el || !el.style) throw new Error("Imagine.formulaire attend l'élément où s'afficher.");
+      o = o || {}; const type = ["commande", "reservation", "devis", "inscription", "contact"].includes(o.type) ? o.type : "contact", garde = saisies[type] = saisies[type] || {};
+      const fait = (t, css, x) => Object.assign(document.createElement(t), { style: css || "" }, x || {}), eur = (v) => v.toFixed(2).replace(".", ",").replace(",00", "") + " €", appel = (f) => (typeof f === "function" ? f() : f);
+      let sur = "", r = null; try { const c = getComputedStyle(document.documentElement); sur = o.couleur || ["--accent", "--principal", "--primary", "--primaire", "--couleur"].map((v) => c.getPropertyValue(v).trim()).find(Boolean) || ""; } catch (e) {}
+      const lignes = () => (type === "commande" || o.articles ? appel(o.articles) || [] : []).map((a) => ({ nom: String((a && a.nom) || "").trim(), option: String((a && a.option) || "").trim(), n: Math.max(1, Math.round(Number(a && a.quantite) || 1)), prix: argent(a && a.prix) })).filter((a) => a.nom);
+      const compte = () => { const l = lignes(), p = argent(appel(o.livraison)) || 0; return { l, p, total: l.length && l.every((a) => a.prix !== null) ? Math.round((l.reduce((s, a) => s + a.prix * a.n, 0) + p) * 100) / 100 : null }; };
+      el.textContent = ""; const f = fait("form", "display:grid;gap:14px;font-size:16px;line-height:1.45;text-align:left", { noValidate: true }); f.dataset.imagine = type;
+      const recap = fait("div", "display:grid;gap:4px"); f.append(recap);
+      const trait = "1.5px solid color-mix(in srgb,currentColor 35%,transparent)", cases = [];
+      const ajoute = (c) => {
+        const nom = String(c.nom || "").trim(); if (!nom || cases.some((x) => x.nom === nom)) return; const b = fait("label", "display:grid;gap:5px;font-weight:600"); b.append(nom + (c.obligatoire ? "" : c.aide ? "" : " (facultatif)"));
+        const T = { date: "date", heure: "time", nombre: "number", tel: "tel", email: "email" }, i = document.createElement(c.type === "choix" ? "select" : c.type === "long" ? "textarea" : "input");
+        if (i.tagName === "INPUT") i.type = T[c.type] || "text"; if (c.type === "long") i.rows = 3; else if (c.type !== "choix") i.autocomplete = { tel: "tel", email: "email" }[c.type] || (nom === "Nom" ? "name" : "off");
+        if (c.type === "choix") for (const x of ["", ...(c.choix || [])]) i.append(fait("option", "", { value: String(x), textContent: x === "" ? "Choisissez…" : String(x) }));
+        if (c.type === "date") i.min = c.min || new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+        if (i.tagName !== "SELECT") i.maxLength = c.type === "long" ? 1500 : 200;
+        i.name = nom; i.style.cssText = "font:inherit;font-weight:400;color:inherit;background:color-mix(in srgb,currentColor 4%,transparent);border:" + trait + ";border-radius:12px;padding:12px 14px;width:100%;box-sizing:border-box;min-height:48px";
+        if (garde[nom] !== undefined) i.value = garde[nom]; i.oninput = i.onchange = () => { garde[nom] = i.value; };
+        b.append(i); if (c.aide) b.append(fait("small", "font-weight:400;opacity:.8", { textContent: c.aide })); f.append(b); cases.push({ nom, i, c });
+      };
+      for (const c of Array.isArray(o.champs) ? o.champs : []) if (c && !/^(nom|t[ée]l[ée]phone|e-?mail)$/i.test(String(c.nom))) ajoute(c);
+      ajoute({ nom: "Nom", obligatoire: true }); ajoute({ nom: "Téléphone", type: "tel", aide: "Téléphone ou e-mail : un seul suffit." }); ajoute({ nom: "E-mail", type: "email", aide: "Vous serez prévenu de la réponse." });
+      if (type !== "contact" || (o.champs || []).every((c) => c.type !== "long")) ajoute({ nom: "Message", type: "long", obligatoire: type === "contact", aide: type === "contact" ? "" : undefined });
+      const err = fait("p", "margin:0;color:#b3261e;background:#fff;border-radius:10px;padding:10px 12px;font-weight:600"); err.hidden = true; err.setAttribute("role", "alert");
+      const mot = o.bouton || { commande: "Envoyer ma commande", reservation: "Demander ce rendez-vous", devis: "Demander un devis", inscription: "M'inscrire", contact: "Envoyer" }[type];
+      const b = fait("button", "font:inherit;font-weight:700;border:0;border-radius:14px;padding:14px 18px;min-height:52px;cursor:pointer;background:#1d1d1f;color:#fff", { type: "submit", textContent: mot }); if (sur) { b.style.background = sur; }
+      f.append(err, b); el.append(f);
+      try { const m = (getComputedStyle(b).backgroundColor.match(/[\d.]+/g) || []).map(Number); if (m.length >= 3 && m[0] * .3 + m[1] * .59 + m[2] * .11 > 160) b.style.color = "#111"; } catch (e) {}
+      const actualiser = () => {
+        const c = compte(); recap.textContent = "";
+        for (const a of c.l) { const d = fait("div", "display:flex;justify-content:space-between;gap:12px"); d.append(fait("span", "", { textContent: a.n + " × " + a.nom + (a.option ? " (" + a.option + ")" : "") }), fait("span", "white-space:nowrap", { textContent: a.prix === null ? "prix à confirmer" : eur(a.prix * a.n) })); recap.append(d); }
+        if (c.l.length && c.p) { const d = fait("div", "display:flex;justify-content:space-between"); d.append(fait("span", "", { textContent: "Livraison" }), fait("span", "", { textContent: eur(c.p) })); recap.append(d); }
+        if (c.total !== null) { const d = fait("div", "display:flex;justify-content:space-between;font-weight:700;font-size:18px;border-top:" + trait + ";padding-top:8px;margin-top:4px"); d.append(fait("span", "", { textContent: "Total" }), fait("span", "", { textContent: eur(c.total) })); recap.append(d); }
+        recap.hidden = !c.l.length;
+      };
+      const rate = (t, i) => { err.textContent = t; err.hidden = false; if (i) i.focus(); else err.scrollIntoView({ block: "nearest" }); };
+      f.onsubmit = async (e) => {
+        e.preventDefault(); if (b.disabled) return; err.hidden = true; const v = (x) => (cases.find((y) => y.nom === x) || { i: { value: "" } }).i, c = compte();
+        if (type === "commande" && !c.l.length) return rate("Votre panier est vide. Ajoutez d'abord un article.");
+        for (const x of cases) if (x.c.obligatoire && !x.i.value.trim()) return rate("Remplissez « " + x.nom + " ».", x.i);
+        const tel = v("Téléphone").value.replace(/\D/g, ""), mail = v("E-mail").value.trim();
+        if (!tel && !mail) return rate("Indiquez un téléphone ou un e-mail, pour qu'on puisse vous répondre.", v("Téléphone"));
+        if (tel && (tel.length < 8 || tel.length > 15)) return rate("Vérifiez votre numéro de téléphone.", v("Téléphone")); if (mail && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(mail)) return rate("Vérifiez votre e-mail.", v("E-mail"));
+        const champs = {}; for (const [k, x] of Object.entries(appel(o.infos) || {})) if (x !== undefined && x !== null && String(x).trim()) champs[k] = String(x);
+        for (const x of cases) if (x.i.value.trim()) champs[x.nom] = x.i.type === "date" ? x.i.value.split("-").reverse().join("/") : x.i.value.trim();
+        if (c.l.length) { champs.Articles = c.l.map((a) => a.n + " × " + a.nom + (a.option ? " (" + a.option + ")" : "") + (a.prix === null ? "" : " – " + eur(a.prix * a.n))).concat(c.p ? ["1 × Livraison – " + eur(c.p)] : []).join("\n"); if (c.total !== null) champs.Total = eur(c.total); }
+        const cr = appel(o.creneau); if (type === "reservation" && o.creneau && !cr) return rate("Choisissez d'abord une heure.");
+        b.disabled = true; b.textContent = "Envoi en cours…";
+        try { await envoyer(type, champs, cr ? { creneau: cr } : undefined); }
+        catch (x) { b.disabled = false; b.textContent = mot; rate(x.message || "L'envoi n'a pas fonctionné. Réessayez."); try { o.erreur && o.erreur(x.message); } catch (y) {} return; }
+        for (const k of Object.keys(garde)) if (!/^(Nom|Téléphone|E-mail)$/.test(k)) delete garde[k];
+        el.textContent = ""; const ok = fait("div", "display:grid;gap:10px;text-align:left"); ok.setAttribute("role", "status"); ok.append(fait("p", "margin:0;font-weight:700;font-size:18px", { textContent: "✓ Demande envoyée" }), fait("p", "margin:0", { textContent: "La réponse arrivera dans « Mes commandes », en bas de l'écran." }));
+        const re = fait("button", "font:inherit;color:inherit;background:none;border:" + trait + ";border-radius:12px;min-height:44px;padding:8px 14px;cursor:pointer;justify-self:start", { type: "button", textContent: "Faire une autre demande" }); re.onclick = () => formulaire(el, o); ok.append(re); el.append(ok);
+        try { o.apres && o.apres(champs); } catch (y) { console.error(y); }
+      };
+      actualiser(); return Object.freeze({ actualiser });
+    };
     // Carte : plan de l'adresse avec repère et itinéraire, dessinés par Imagine
     const carte = async (el, adresse) => {
       if (!el || !el.style) return; const a = String(adresse || "").replace(/\s+/g, " ").trim(); el.style.display = "none"; el.textContent = "";
@@ -237,20 +298,45 @@
         }
         x.dispatchEvent(new Event("input", { bubbles: true })); x.dispatchEvent(new Event("change", { bubbles: true }));
       };
+      const VEUT = /command|r[ée]serv|envoy|contact|demand|devis|inscri|rendez-vous|\brdv\b|valider|confirmer/i, DIT = /merci|bien (?:re[çc]u|envoy|parti|enregistr|transmis)|(?:demande|commande|message|r[ée]servation)[^.!?]{0,25}(?:envoy|enregistr|confirm|transmis|re[çc]u|valid)|c['’]est (?:envoy|not|parti)/i, PASDIT = /merci de |veuillez|indiquez|obligatoire|invalide|erreur|r[ée]essayez|\bvide\b|ajoutez|choisissez|sera |une fois /i;
+      const attends = (n) => new Promise((r) => setTimeout(r, n)), lisse = () => document.body.innerText.split("\n").map((t) => t.trim()).filter(Boolean), neufs = (avant) => lisse().filter((t) => !avant.has(t) && t.length < 200);
+      const annonce = (l) => l.some((t) => DIT.test(t) && !PASDIT.test(t));
+      const perdu = (t) => { if (!perdus.includes(t)) perdus.push(t); };
+      const juge = (titre) => { // ce qui vient de partir est-il utilisable par le commerçant ?
+        for (const x of recus.splice(0)) {
+          const k = Object.keys(x.champs).join(" ; "), v = Object.values(x.champs).map(String); if (x.libere) continue;
+          if (x.type === "commande" && !/article|produit|panier|commande|prestation|choix|menu|d[ée]tail|g[âa]teau|plat/i.test(k)) perdu("Avec « " + titre + " », la commande vous arrive sans les articles.");
+          if (/^(commande|reservation|devis)$/.test(x.type) && !v.some((t) => /@/.test(t) || t.replace(/\D/g, "").length >= 8)) perdu("Avec « " + titre + " », la demande vous arrive sans téléphone ni e-mail.");
+        }
+      };
       const formulaires = async () => {
         for (const f of [...document.forms]) {
           const cle = f.id || f.outerHTML.slice(0, 200); if (essayes.has(cle) || essayes.size > 8 || !voit(f) || f.getAttribute("role") === "search" || ![...f.elements].some((x) => /^(tel|email)$/.test(x.type) && voit(x))) continue;
           essayes.add(cle); const b = f.querySelector("button[type=submit],button:not([type]),input[type=submit]"), titre = ((b && (b.textContent || b.value)) || "Envoyer").replace(/\s+/g, " ").trim().slice(0, 50); touche = " en envoyant le formulaire « " + titre + " »";
+          if (f.dataset.imagine) { arrives.push(titre); continue; } // le bloc d'Imagine envoie toujours, ou dit pourquoi il ne peut pas
           for (const x of [...f.elements]) try { remplit(x); } catch (e) {}
           if (!f.noValidate && !f.checkValidity()) continue;
-          const avant = new Set(document.body.innerText.split("\n").map((t) => t.trim())), p0 = partis; try { f.requestSubmit(b && b.type === "submit" ? b : undefined); } catch (e) { continue; }
-          for (let i = 0; i < 15 && partis === p0; i++) await new Promise((r) => setTimeout(r, 100));
-          if (partis > p0) { arrives.push(titre); await new Promise((r) => setTimeout(r, 200)); continue; }
-          const neuf = document.body.innerText.split("\n").map((t) => t.trim()).filter((t) => t && !avant.has(t)).join(" ");
-          // Sans aucun appel à Imagine dans le site, un formulaire simple est transmis automatiquement
-          if (branche && /merci|bien (?:re[çc]u|envoy|parti|enregistr)|envoy[ée]e?|enregistr[ée]e?|confirm[ée]e?/i.test(neuf) && !/merci de |veuillez|indiquez|obligatoire|invalide|erreur|r[ée]essayez/i.test(neuf)) { perdus.push(titre); dit("Le formulaire « " + titre + " » dit au client que c'est envoyé, mais rien n'arrive au propriétaire."); }
-          else if (!branche) arrives.push(titre);
+          recus.length = 0; const avant = new Set(lisse()), p0 = partis; try { f.requestSubmit(b && b.type === "submit" ? b : undefined); } catch (e) { continue; }
+          for (let i = 0; i < 15 && partis === p0; i++) await attends(100);
+          if (partis > p0) {
+            // La réponse met un instant à revenir pendant l'essai : un « merci » déjà affiché ment si l'envoi échoue
+            const direct = recus.length > 0; await attends(250);
+            if (direct && annonce(neufs(avant))) perdu("Le bouton « " + titre + " » dit merci au client avant de savoir si l'envoi a marché.");
+            await attends(700); juge(titre); arrives.push(titre); continue;
+          }
+          const l = neufs(avant);
+          if (annonce(l) && (VEUT.test(titre) || /envoy|transmis|commande|r[ée]serv/i.test(l.join(" ")))) { perdu(titre); dit("Le formulaire « " + titre + " » dit au client que c'est envoyé, mais rien n'arrive au propriétaire."); }
         }
+      };
+      // Un bouton hors formulaire (« Confirmer la commande ») : même question
+      const bouton = async (b, titre) => {
+        const f = b.closest("form"); if (f && (b.type === "submit" || !b.type) && [...f.elements].some((x) => /^(tel|email)$/.test(x.type) && voit(x))) return; // rempli puis envoyé juste après
+        if (f || !/command|r[ée]server|envoyer|valider|confirmer|finaliser/i.test(titre)) { try { b.click(); } catch (e) {} return attends(90); }
+        recus.length = 0; const avant = new Set(lisse()), p0 = partis; try { b.click(); } catch (e) {} await attends(90);
+        const faux = () => partis === p0 && neufs(avant).some((t) => /(?:commande|demande|r[ée]servation|message)[^.!?]{0,30}(?:envoy|enregistr|confirm|transmis|re[çc]u|valid)/i.test(t) && !PASDIT.test(t) && (/confirmer|valider|finaliser|envoyer|passer/i.test(titre) || /^\W*(?:merci|c['’]est)/i.test(t))); // « Commander » ouvre souvent une simple page
+
+        if (faux()) { await attends(900); if (faux()) { perdu(titre); dit("Le bouton « " + titre + " » dit au client que c'est envoyé, mais rien n'arrive au propriétaire."); } }
+        if (partis > p0) { await attends(900); juge(titre); arrives.push(titre); }
       };
       window.alert = () => {}; window.confirm = () => true; window.prompt = () => null; window.open = () => null; window.print = () => {};
       addEventListener("error", (e) => {
@@ -268,8 +354,7 @@
           if (!b) break;
           vus.add(b.id || b.outerHTML.slice(0, 160));
           touche = " en touchant le bouton « " + (b.textContent.trim() || b.getAttribute("aria-label") || b.id || "sans texte").slice(0, 40) + " »" + (b.getAttribute("onclick") ? " (onclick : " + b.getAttribute("onclick").slice(0, 80) + ")" : "");
-          try { b.click(); } catch (e) {}
-          await new Promise((r) => setTimeout(r, 90)); await formulaires();
+          await bouton(b, (b.textContent || "").replace(/\s+/g, " ").trim().slice(0, 50)); await formulaires();
         }
         await formulaires(); large();
         setTimeout(() => parent.postMessage({ imagine: "controle_fini", arrives, perdus }, "*"), 600);
@@ -304,22 +389,8 @@
       };
       addEventListener("message", (e) => { if (e.source === parent && e.data && e.data.imagine === "vie") { noms = (e.data.ruptures || []).map(simple).filter(Boolean); if (document.readyState === "loading") addEventListener("DOMContentLoaded", marque, { once: true }); else marque(); } });
     }
-    // Formulaire classique qui n'appelle pas la fonction ci-dessus : on transmet ses champs automatiquement,
-    // seulement s'il demande un téléphone ou un e-mail (sinon c'est une liste ou un outil, pas un message).
-    addEventListener("submit", (e) => {
-      const f = e.target, c = {}; let joignable = false;
-      if (branche || controle || !f || !f.elements || f.getAttribute("role") === "search") return;
-      for (const x of f.elements) {
-        if (!x.value || x.disabled || /^(password|hidden|file|submit|button|reset|search|image)$/.test(x.type) || x.tagName === "BUTTON") continue;
-        if (/^(checkbox|radio)$/.test(x.type) && !x.checked) continue;
-        const lab = (x.labels && x.labels[0] && x.labels[0].textContent) || x.getAttribute("aria-label") || x.placeholder || x.name || x.id || "Champ";
-        if (/^(tel|email)$/.test(x.type) || /mail|t[ée]l|portable|contact/i.test(lab + " " + x.name)) joignable = true;
-        const v = x.tagName === "SELECT" && x.selectedOptions[0] ? x.selectedOptions[0].textContent : /^(checkbox|radio)$/.test(x.type) && x.value === "on" ? "oui" : x.value;
-        const k = lab.replace(/\s+/g, " ").replace(/[*:]\s*$/, "").trim().slice(0, 80);
-        c[c[k] ? k + " (2)" : k] = v.trim();
-      }
-      if (joignable) { clearTimeout(auto); auto = setTimeout(() => envoyer("message", c).catch(() => {}), 1500); }
-    }, true);
+    // Rien ne part tout seul : ce qu'une personne écrit dans une appli (son carnet de clients, ses notes) reste sur son téléphone.
+    // Seuls Imagine.formulaire et Imagine.envoyer transmettent quelque chose au propriétaire.
     addEventListener("submit", (e) => { if (!e.defaultPrevented) e.preventDefault(); });
   };
   // Annonces et ruptures posées par l'employé : v = { annonces: [texte], ruptures: [nom] }
@@ -338,7 +409,7 @@
   window.afficherSite = function (iframe, html, cle, outils, controle) {
     const k = "imagine_mem_" + cle; let init = {};
     try { init = (!controle && JSON.parse(localStorage.getItem(k))) || {}; } catch (e) {}
-    const code = "<script>(" + DANS + ")(" + JSON.stringify(init).replace(/</g, "\\u003c") + "," + /Imagine\??\.(envoyer|donnees|partage)/.test(html) + "," + !!controle + ")<\/script>";
+    const code = "<script>(" + DANS + ")(" + JSON.stringify(init).replace(/</g, "\\u003c") + "," + !!controle + ")<\/script>";
     addEventListener("message", function ecoute(e) {
       if (!iframe.isConnected) return removeEventListener("message", ecoute);
       if (e.source !== iframe.contentWindow || !e.data) return;

@@ -306,6 +306,7 @@ grant usage on schema public, extensions, auth to service_role, anon, authentica
 grant all on all tables in schema public to service_role; grant all on all sequences in schema public to service_role; grant execute on all functions in schema public to service_role;
 alter default privileges in schema public grant all on tables to service_role;
 insert into cron.job values
+ (2, 'corbeille', $$delete from public.messages where supprime_le < now() - interval '7 days'$$),
  (1, 'domaines', $$select net.http_post(url:='domaine', body:='{"action":"avancer"}') where exists (select 1 from public.domaines d join public.projects p on p.id=d.projet where d.etat in ('commande','livre','dns') or (d.etat='choisi' and p.abonnement is not null and p.actif_jusqua>now()))$$),
  (4, 'creations', $$select net.http_post(url:='creer', headers:='{"Content-Type":"application/json"}'::jsonb, body:=jsonb_build_object('action','continuer','id',p.id,'token',p.edit_token), timeout_milliseconds:=140000) from public.projects p where p.travail is not null and p.created_at > now() - interval '30 days' and (coalesce((p.travail->>'debut')::bigint,0)=0 or (p.travail->>'debut')::bigint < (extract(epoch from now())*1000)::bigint - 155000) limit 5$$);
 insert into public.consignes(cle, texte) values ('creer','consigne creer'),('retouche','consigne retouche'),('employe','consigne employe'),('employe_seul','consigne employe_seul'),('discuter','x'),('idee','x');

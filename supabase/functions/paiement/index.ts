@@ -2,6 +2,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import { stripe, modeCle } from "./stripe.ts";
 import { pageUnique, vivant } from "./unique.ts";
 import { courriel } from "./courriel.ts";
+import { empreinte, refus } from "./envois.ts";
 
 // Paiement de la mise en ligne (une fois) puis abonnement mensuel, avec Stripe.
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
@@ -34,7 +35,7 @@ async function applique(abo: Abo) {
   const bon = ["active", "trialing", "past_due"].includes(abo.status);
   // Carte refusée : Stripe a déjà avancé la période, on compte donc 3 jours depuis le jour du prélèvement raté
   const fin = bon ? new Date(((abo.status === "past_due" ? abo.current_period_start : abo.current_period_end) + 3 * 86400) * 1000) : new Date();
-  const { data: p } = await db.from("projects").select("owner,abonnement,abonnement_statut,actif_jusqua,html,title,slug,publie_html").eq("id", id).maybeSingle();
+  const { data: p } = await db.from("projects").select("owner,abonnement,abonnement_statut,actif_jusqua,html,title,slug,publie_html,travail,suspendu,verifie,sans_envoi,sans_envoi_motif").eq("id", id).maybeSingle();
   if (!p) return null;
   if (!bon && p.abonnement && p.abonnement !== abo.id) return null; // ancien abonnement : ne touche pas au nouveau
   // Dernier filet : si un autre abonnement paie déjà ce site, celui-ci s'arrête sans jamais être prélevé au mois
@@ -47,15 +48,20 @@ async function applique(abo: Abo) {
     }
   }
   const maj: Record<string, unknown> = { abonnement: abo.id, abonnement_statut: abo.cancel_at_period_end && bon ? "fin_prevue" : abo.status, actif_jusqua: fin.toISOString() };
-  // Premier paiement : le site part en ligne tout seul
-  if (bon && !p.publie_html && p.slug && p.html && p.abonnement !== abo.id) Object.assign(maj, { publie_html: p.html, publie_titre: p.title, publie_le: new Date().toISOString() });
+  // Premier paiement : le site part en ligne tout seul, par la même porte que le bouton : seulement la version exacte qui a été vérifiée
+  const premier = bon && !p.publie_html && p.abonnement !== abo.id, pret = premier && p.slug && p.html && !p.travail && !p.suspendu && p.verifie === await empreinte(p.html) && !refus(p);
+  if (pret) Object.assign(maj, { publie_html: p.html, publie_titre: p.title, publie_le: new Date().toISOString() });
   const { error } = await db.from("projects").update(maj).eq("id", id);
   if (error) throw error;
+  if (premier && !pret && p.owner && !p.suspendu) {
+    const { data: u } = await db.auth.admin.getUserById(p.owner);
+    if (u.user?.email) await courriel(u.user.email, "Paiement reçu : il reste un bouton à toucher", `Votre paiement pour « ${p.title ?? "votre site"} » est bien passé.\n\nVotre site a changé depuis sa dernière vérification. Pour être sûr que vos commandes vous arrivent, ouvrez votre projet dans Imagine et touchez « Mettre en ligne ». Il n'y a rien de plus à payer.\n\n${APPLI}#p/${id}`).catch((e) => console.error(e));
+  }
   if (abo.status === "past_due" && p.abonnement_statut !== "past_due" && p.owner) {
     const { data: u } = await db.auth.admin.getUserById(p.owner);
     if (u.user?.email) await courriel(u.user.email, "Votre paiement Imagine n'est pas passé", `Le paiement mensuel de « ${p.title ?? "votre site"} » a été refusé.\n\nVotre site reste en ligne 3 jours. Pour le garder ensuite, ouvrez Imagine, allez dans Compte, « Abonnements et factures », puis changez de carte.\n\n${APPLI}#compte/abonnements`).catch((e) => console.error(e));
   }
-  return { actif: bon };
+  return { actif: bon, attente: premier && !pret };
 }
 // Stripe prévient Imagine à chaque renouvellement ou arrêt : l'adresse est créée toute seule au premier paiement
 async function webhook() {
@@ -109,8 +115,8 @@ Deno.serve(async (req) => {
       const s = await stripe("checkout/sessions/" + b.session + "?expand[]=subscription");
       if (s.client_reference_id !== user.id) return json({ erreur: "Paiement introuvable." }, 404);
       if (s.status !== "complete" || !s.subscription) return json({ paye: false });
-      await applique(s.subscription);
-      return json({ paye: true, projet: s.metadata?.projet });
+      const r = await applique(s.subscription);
+      return json({ paye: true, projet: s.metadata?.projet, attente: !!(r as { attente?: boolean } | null)?.attente });
     }
 
     if (!UUID.test(b.id ?? "")) return json({ erreur: "Projet introuvable." }, 404);

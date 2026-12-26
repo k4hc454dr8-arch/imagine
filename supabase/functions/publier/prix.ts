@@ -36,6 +36,9 @@ export function controle(type: string, champs: Record<string, string>, html: str
   if (!t.length) return { etat: "absent", recu, ...(connues && connues === lignes.length ? { attendu: somme } : {}) };
   if (connues && recu < somme - 0.005) return { etat: "bas", recu, attendu: somme };
   if (!connues || connues < lignes.length) return { etat: "inconnu", recu };
+  // Des articles glissés dans une autre case (« Détail : 50 × Tarte ») : le compte ne les voit pas, donc on ne le déclare pas juste
+  const ailleurs = l.filter(([k]) => !/^(articles?|produits?|commande|panier|prestations?|services?|choix|total|montant|prix|tarif|somme|nom|pr[ée]nom|t[ée]l|e-?mail|date|heure|jour|moment)/.test(simple(k))).some(([, v]) => { const x = simple(v); return /\b\d+\s*[x×]\s*\p{L}/u.test(x) || liste.some((a) => a.nom.length > 3 && x.includes(a.nom)); });
+  if (ailleurs) return { etat: "inconnu", recu, note: "Le client cite des articles en dehors de sa commande. Vérifiez avec lui." };
   return { etat: recu > somme + 0.005 ? "haut" : "ok", recu, attendu: somme };
 }
 const eur = (n: number) => n.toFixed(2).replace(".", ",") + " €";

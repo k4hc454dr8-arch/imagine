@@ -1,6 +1,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { appelClaude } from "./ia.ts";
 import { POLICES, verifie } from "./styles.ts";
+import { gardeFiche } from "./fiche.ts";
 
 // Aide autour de la création : baguette magique (deviner un projet complet, ou proposer trois directions), discussion, correction automatique après le contrôle.
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
@@ -54,7 +55,7 @@ function resume(html: string) {
 }
 async function projet(b: { id?: string; token?: string }, user: string) {
   if (!UUID.test(b.id ?? "")) return null;
-  const { data: p } = await db.from("projects").select("id,title,html,html_avant,travail,versions,owner,edit_token").eq("id", b.id).maybeSingle();
+  const { data: p } = await db.from("projects").select("id,title,html,html_avant,travail,versions,owner,edit_token,updated_at").eq("id", b.id).maybeSingle();
   if (!p || (p.owner ? p.owner !== user : p.edit_token !== b.token)) return null;
   if (!p.owner) await db.from("projects").update({ owner: user }).eq("id", p.id).is("owner", null);
   return p;
@@ -219,13 +220,14 @@ Deno.serve(async (req) => {
       if (p && b.version) { const { data: v } = await db.from("versions_site").select("html").eq("id", Number(b.version) || 0).eq("projet", p.id).maybeSingle(); if (!v) return json({ erreur: "Cette version n'est plus gardée." }, 404); p.html_avant = v.html; }
       if (!p?.html_avant) return json({ erreur: "Il n'y a pas de version précédente." }, 409);
       if (p.travail) return json({ erreur: "Un changement est en cours." }, 409);
-      const { error } = await db.from("projects").update({ html: p.html_avant, html_avant: p.html, versions: (p.versions ?? 1) + 1, updated_at: new Date().toISOString() }).eq("id", p.id);
-      if (error) throw error;
-      return json({ ok: true });
+      // Une ancienne version remet l'apparence, pas les anciens prix : la fiche d'aujourd'hui est gardée
+      const g = gardeFiche(p.html_avant, p.html);
+      const { data: fait } = await db.from("projects").update({ html: g.html, html_avant: p.html, versions: (p.versions ?? 1) + 1, updated_at: new Date().toISOString() }).eq("id", p.id).eq("updated_at", p.updated_at).is("travail", null).select("id").throwOnError();
+      return fait?.length ? json({ ok: true, gardes: g.gardes }) : json({ erreur: "Le site a changé entre-temps. Réessayez." }, 409);
     }
 
     if (b.action === "corriger") {
-      const { data: p } = await db.from("projects").select("id,edit_token,html,versions,travail").eq("id", b.id).maybeSingle();
+      const { data: p } = await db.from("projects").select("id,edit_token,html,versions,travail,updated_at").eq("id", b.id).maybeSingle();
       if (!p || p.edit_token !== b.token || !p.html) return json({ erreur: "Projet introuvable." }, 404);
       if (p.travail) return json({ erreur: "Un changement est en cours." }, 409);
       const erreurs = (Array.isArray(b.erreurs) ? b.erreurs : []).slice(0, 12).map((e: unknown) => String(e).slice(0, 300));
@@ -234,10 +236,16 @@ Deno.serve(async (req) => {
       if ((count ?? 0) >= 6) return json({ erreur: "Limite de corrections atteinte." }, 429);
       await db.from("journal").insert({ ip_hash: h, action: "corriger", project_id: p.id });
       const { texte, arret } = await claude(await consigne("retouche"), `Fichier HTML actuel :\n\n${p.html}\n\nUn contrôle automatique sur téléphone a trouvé ces problèmes. Corrige leur cause sans rien changer d'autre. Pour une image introuvable, remplace-la par un fond en CSS ou un dessin SVG simple, pas par une autre adresse d'image.\n- ${erreurs.join("\n- ")}`, 16000, 120000, p.id);
-      const html = arret === "end_turn" ? retouche(p.html, texte) : null;
-      if (!html) return json({ erreur: "Correction impossible." }, 422);
-      const { data: fait } = await db.from("projects").update({ html, versions: (p.versions ?? 1) + 1, updated_at: new Date().toISOString() }).eq("id", p.id).eq("versions", p.versions).is("travail", null).select("id");
-      return fait?.length ? json({ ok: true }) : json({ erreur: "Le projet a changé entre-temps." }, 409);
+      if (arret !== "end_turn" || !retouche(p.html, texte)) return json({ erreur: "Correction impossible." }, 422);
+      // L'IA a mis une minute : si un prix ou un texte a changé pendant ce temps, on pose sa réparation sur la version récente
+      let n = p as { html: string; versions: number | null; updated_at: string; travail: unknown };
+      for (let i = 0; i < 4; i++) {
+        const html = n.travail ? null : retouche(n.html, texte); if (!html) break;
+        const { data: fait } = await db.from("projects").update({ html, versions: (n.versions ?? 1) + 1, updated_at: new Date().toISOString() }).eq("id", p.id).eq("updated_at", n.updated_at).is("travail", null).select("id").throwOnError();
+        if (fait?.length) return json({ ok: true });
+        n = (await db.from("projects").select("html,versions,updated_at,travail").eq("id", p.id).single().throwOnError()).data!;
+      }
+      return json({ erreur: "Le projet a changé entre-temps. Relancez la réparation." }, 409);
     }
     return json({ erreur: "Action inconnue." }, 400);
   } catch (e) {

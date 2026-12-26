@@ -9,3 +9,5 @@ Un test par erreur trouvée. A1 à A12 : première série. B1 à B14 : deuxième
 Lancer : `tests/lancer.sh` (il faut PostgreSQL, Deno et Playwright). GitHub les lance à chaque modification.
 
 Nouvelle erreur trouvée : on écrit d'abord son test, on vérifie qu'il échoue, puis on corrige.
+
+**Le robot** (`robot.test.ts`) joue au hasard clients, commerçants, employé IA et tricheurs, parfois au même instant, et vérifie après chaque coup que les règles tiennent (« jamais deux clients à la même heure », « annulé n'est jamais confirmé »…). S'il casse une règle, il donne son numéro de tirage : `GRAINE=123 tests/lancer.sh` rejoue la même partie. `COUPS=5000` pour une longue partie.

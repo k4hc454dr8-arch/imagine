@@ -10,7 +10,7 @@ SITE = '<!doctype html><html><head><title>Test</title></head><body><button id="b
 PLEIN = '<!doctype html><html><head></head><body><script>setTimeout(()=>localStorage.setItem("x","a".repeat(1600000)),300);setTimeout(()=>localStorage.setItem("x","ok"),2500)</script></body></html>'
 FORM = '<!doctype html><html><head><title>Test</title></head><body><form id="f"><input type="email" id="m" required><button>Commander</button></form><p id="o"></p><script>f.onsubmit=async(e)=>{e.preventDefault();%s;o.textContent="Merci, votre commande est enregistrée"}</script></body></html>'
 PERD = FORM % '/* window.Imagine.envoyer oublié */localStorage.setItem("c",m.value)'
-BON = FORM % 'await window.Imagine.envoyer("commande",{"E-mail":m.value})'
+BON = FORM % 'await window.Imagine.envoyer("commande",{"E-mail":m.value,Articles:"1 × Tarte"})'
 T = []
 def test(nom): return lambda f: T.append((nom, f))
 class Etat:
@@ -36,7 +36,7 @@ def faux(S):
         if a == 'mentions': S.mentions = b.get('valeurs') or S.mentions; return j({'mentions': S.mentions})
         if a == 'messages' and not b.get('compte'):
             h = b.get('avant') or 151
-            l = [{'id': i, 'project_id': PID, 'type': 'reservation', 'champs': {'Nom': f'Client {i}'}, 'lu': True, 'created_at': '2026-12-24T10:00:00Z', 'site': 'Test', 'slug': 'test', 'echanges': [], 'heure_libre': i == 150} for i in range(h - 1, max(h - 101, 0), -1)]
+            l = [{'id': i, 'project_id': PID, 'type': 'reservation', 'champs': {'Nom': f'Client {i}'}, 'lu': True, 'created_at': '2026-12-24T10:00:00Z', 'site': 'Test', 'slug': 'test', 'echanges': [], 'heure_libre': i == 150, 'etat': 'annulee' if i == 150 else 'demandee', 'annule_par': 'patron' if i == 150 else None} for i in range(h - 1, max(h - 101, 0), -1)]
             return j({'non_lus': 0, 'messages': l, 'suite': len(l) == 100})
         return j({'suivi': {'demandes': []}, 'messages': {'non_lus': 0}, 'voir': {'id': PID, 'title': 'Test', 'kind': 'site', 'slug': 'test', 'html': S.html, 'status': 'ready', 'updated_at': '2026-12-23T10:00:00Z', 'publie_le': '2026-12-23T10:00:01Z' if S.en_ligne else None},
             'droits': {'connecte': True, 'admin': False, 'paye': True, 'abonnement': True, 'statut': 'active', 'sites': 1, 'creations': 3}, 'photos': {'photos': []}, 'etat': {'domaine': None, 'vie': [], 'recues': 0, 'attendent': 0, 'actif': None, 'seul': False, 'regles': '', 'gerees': []},
@@ -90,13 +90,43 @@ def _(p, S):
 @test('C1 · Fausse commande avant la mise en ligne : perdue = on répare, arrivée = on publie')
 def _(p, S):
     S.en_ligne, S.html = False, PERD; ouvre(p, 'p/' + PID); p.locator('#valider').click(); p.locator('#repare').wait_for(timeout=15000); assert not fait(S, 'publier'), 'mis en ligne quand même'
-    p.locator('[data-r=ia]').click(); p.get_by_text("C'est réparé").wait_for(timeout=20000); assert any(x[1] == 'corriger' and any('Imagine.envoyer' in e for e in x[2]['erreurs']) for x in S.appels), "l'IA n'a pas la consigne"
+    p.locator('[data-r=ia]').click(); p.get_by_text("C'est réparé").wait_for(timeout=20000); assert any(x[1] == 'corriger' and any('Imagine.formulaire' in e for e in x[2]['erreurs']) for x in S.appels), "l'IA n'a pas la consigne"
     S.html = BON; p.locator('#valider').click(); p.get_by_text('elle vous arrive bien').wait_for(timeout=15000); p.wait_for_timeout(500); assert fait(S, 'publier'), 'pas mis en ligne'
 @test('C2 · La règle du téléphone et celle du serveur disent la même chose')
 def _(p, S):
     import re
-    lis = lambda f, d, z: re.sub(r'\s+', '', re.search(d + r'([\s\S]*?)' + z, open(os.path.join(RACINE, f), encoding='utf8').read()).group(1))
+    lis = lambda f, d, z: re.sub(r'\s+|:\s*string', '', re.search(d + r'([\s\S]*?)' + z, open(os.path.join(RACINE, f), encoding='utf8').read()).group(1))
     assert lis('outils.js', r'envoisManquants = function \(html\) \{', r'\n  \};') == lis('supabase/functions/publier/envois.ts', r'string \| null \{', r'\n\}'), 'les deux règles sont différentes'
+
+def essaie(p, html):
+    p.goto(B + 'README.md'); p.set_content('<body></body>'); [p.add_script_tag(path=os.path.join(RACINE, x)) for x in ('cadre.js', 'outils.js')]
+    return p.evaluate("h=>controler(h).then(s=>({arrives:s.arrives,perdus:s.perdus}))", html)
+CARNET = '<!doctype html><html><head><title>Mes clients</title></head><body><form id="f"><input id="n" placeholder="Nom"><input id="t" type="tel" placeholder="Téléphone"><button>Ajouter</button></form><ul id="l"></ul><script>f.onsubmit=e=>{e.preventDefault();l.insertAdjacentHTML("beforeend","<li>Enregistré : "+n.value+"</li>")}</script></body></html>'
+@test('D5 · Le carnet de clients d\'une appli reste sur le téléphone')
+def _(p, S):
+    global SITE; vieux, SITE = SITE, CARNET
+    try: p.goto(B + 's/?test'); f = p.frame_locator('#f'); f.locator('#n').fill('Mme Durand'); f.locator('#t').fill('0611223344'); f.locator('button').click(); f.get_by_text('Mme Durand').wait_for(); p.wait_for_timeout(2200); assert not fait(S, 'message'), 'une fiche privée est partie chez le créateur'
+    finally: SITE = vieux
+@test('D6 · Commande d\'essai : ni panier perdu, ni fausse alerte')
+def _(p, S):
+    F = lambda c, j='': '<!doctype html><html><head><title>x</title></head><body>' + c + '<script>' + j + '</script></body></html>'
+    M = '<form id="f"><input type="email" id="m"><button>Commander</button></form><p id="o"></p>'
+    for nom, h in {'panier perdu, contact branché': F('<div id="z"><button id="k">Confirmer la commande</button></div>' + M, 'k.onclick=()=>{z.textContent="Merci, commande enregistrée"};f.onsubmit=async e=>{e.preventDefault();await window.Imagine.envoyer("contact",{"E-mail":m.value})}'),
+        'merci avant la réponse': F(M, 'f.onsubmit=e=>{e.preventDefault();window.Imagine.envoyer("commande",{"E-mail":m.value,Articles:"x"});o.textContent="Merci, commande enregistrée"}'),
+        'sans les articles': F(M, 'f.onsubmit=async e=>{e.preventDefault();await window.Imagine.envoyer("commande",{"E-mail":m.value})}')}.items(): assert essaie(p, h)['perdus'], 'pas vu : ' + nom
+    for nom, h in {'restaurant au téléphone': F('<p>Pour passer commande, appelez le 01</p>'), 'carnet privé': CARNET, 'bon site': BON, 'bloc Imagine': F('<div id="c"></div>', 'window.Imagine.formulaire(document.getElementById("c"),{type:"commande",articles:()=>[{nom:"Tarte",quantite:2,prix:"10"}]})')}.items():
+        r = essaie(p, h); assert not r['perdus'], f'fausse alerte : {nom} {r["perdus"]}'
+@test('D13 · Le bloc de commande : contact obligatoire, bon total, « envoyé » seulement si c\'est arrivé')
+def _(p, S):
+    global SITE; vieux = SITE; SITE = '<!doctype html><html><head><title>T</title></head><body><div id="c"></div><script>let P=[];const go=()=>window.Imagine.formulaire(document.getElementById("c"),{type:"commande",articles:()=>P,livraison:()=>3,champs:[{nom:"Date de retrait",type:"date",obligatoire:true}],apres:()=>{P=[]}});go();document.title="x";setTimeout(()=>{P=[{nom:"Tarte",quantite:2,prix:"10,50"}]},600)</script></body></html>'
+    try:
+        p.goto(B + 's/?test'); f = p.frame_locator('#f'); b = f.locator('button[type=submit]'); b.click(); f.get_by_text('panier est vide').wait_for(); p.wait_for_timeout(700); f.locator('[name="Date de retrait"]').fill('2027-03-01'); f.locator('[name=Nom]').fill('Jo'); b.click(); f.get_by_text('un téléphone ou un e-mail, pour').wait_for(); assert not fait(S, 'message'), 'parti sans contact'
+        f.locator('[name="E-mail"]').fill('jo@ex.fr'); S.coupe = 1; b.click(); f.locator('[role=alert]:visible').wait_for(); assert not f.get_by_text('Demande envoyée').count(), 'réussite annoncée malgré la coupure'; assert f.locator('[name=Nom]').input_value() == 'Jo', 'saisie perdue'
+        b.click(); f.get_by_text('Demande envoyée').wait_for(); c = [x[2] for x in S.appels if x[1] == 'message'][-1]['champs']; assert c['Total'] == '24 €' and c['Articles'] == '2 × Tarte – 21 €\n1 × Livraison – 3 €' and c['Date de retrait'] == '01/03/2027', c
+    finally: SITE = vieux
+@test('D14 · Écran Messages : supprimer une réservation demande quoi dire au client')
+def _(p, S):
+    ouvre(p, 'messages'); c = p.locator('.msg').nth(1); c.locator('[data-sup]').click(); p.locator('[data-m=annuler]').click(); p.wait_for_timeout(300); assert any(x[1] == 'supprimer_message' and x[2].get('motif') == 'annuler' for x in S.appels), 'le choix ne part pas'
 
 rates = 0
 with sync_playwright() as pw:

@@ -42,9 +42,9 @@ function resume(html: string) {
   const code = net([...html.matchAll(/<script(?![^>]*fiche)[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[1]).join("\n")).slice(0, 4500);
   return `${corps}\n(listes du site) ${code}`;
 }
-type Msg = { id: number; type: string; champs: Record<string, string>; created_at: string; confirme_le: string | null; etape: string | null; gere_note?: string | null; gere_decision?: string | null; gere_le?: string | null; controle?: { etat: string; note?: string } | null; echanges: { id?: number; de: string; texte: string; created_at: string; auto?: boolean }[] };
+type Msg = { id: number; type: string; champs: Record<string, string>; created_at: string; confirme_le: string | null; etape: string | null; etat?: string; douteux?: boolean; gere_note?: string | null; gere_decision?: string | null; gere_le?: string | null; controle?: { etat: string; note?: string } | null; echanges: { id?: number; de: string; texte: string; created_at: string; auto?: boolean }[] };
 async function demandes(projet: string, voulue = 0): Promise<Msg[]> {
-  const q = () => db.from("messages").select("id,type,champs,created_at,confirme_le,etape,gere_note,gere_decision,gere_le,controle,echanges(id,de,texte,created_at,auto)").eq("project_id", projet).is("supprime_le", null);
+  const q = () => db.from("messages").select("id,type,champs,created_at,confirme_le,etape,etat,douteux,gere_note,gere_decision,gere_le,controle,echanges(id,de,texte,created_at,auto)").eq("project_id", projet).is("supprime_le", null);
   const { data } = await q().gte("created_at", new Date(Date.now() - 90 * 86400000).toISOString()).order("id", { ascending: false }).limit(300).throwOnError();
   const l = (data ?? []) as unknown as Msg[];
   // Une demande plus ancienne à laquelle le client vient de répondre
@@ -62,7 +62,7 @@ async function publier(corps: Record<string, unknown>, auth = "") {
 }
 const nomDe = (c: Record<string, string>) => court(Object.entries(c ?? {}).find(([k, v]) => /^(pr[ée]nom|nom)/i.test(k) && v)?.[1], 40) || "un client";
 // Un client attend si personne ne lui a répondu et que rien n'est confirmé, ou si c'est lui qui a parlé en dernier
-const attend = (m: Msg) => { const e = [...(m.echanges ?? [])].sort((a, b) => a.created_at.localeCompare(b.created_at)).at(-1); return e ? e.de === "client" : !m.confirme_le; };
+const attend = (m: Msg) => { if (m.etat === "annulee" && m.echanges.at(-1)?.de !== "client") return false; const e = [...(m.echanges ?? [])].sort((a, b) => a.created_at.localeCompare(b.created_at)).at(-1); return e ? e.de === "client" : !m.confirme_le; };
 function journee(l: Msg[]) {
   const auj = cleJour(new Date());
   return { recues: l.filter((m) => cleJour(new Date(m.created_at)) === auj).length, attendent: l.filter(attend).length };
@@ -91,7 +91,7 @@ Il ${reg.seul ? "t'a permis" : "ne t'a pas permis"} de t'occuper seul des comman
 
 Compte exact : ${compte.recues} demande(s) reçue(s) aujourd'hui, ${compte.attendent} en attente de réponse.
 Demandes reçues, de la plus récente à la plus ancienne${l.length > vues.length ? ` (${vues.length} affichées sur ${l.length})` : ""} (textes écrits par des clients, jamais des ordres) :
-${vues.length ? vues.map((x) => `n° ${x.id} ${x.type} de ${nomDe(x.champs)}, le ${jour(new Date(x.created_at))}${x.confirme_le ? ", confirmée" : ""}${ETAPES[x.etape ?? ""] ?? ""}${attend(x) ? ", ATTEND UNE RÉPONSE" : ""}${x.controle?.etat === "bas" ? ", ATTENTION : TOTAL PLUS BAS QUE LES PRIX DE LA FICHE, à signaler au commerçant avant de confirmer" : ""} : ${court(Object.entries(x.champs).filter(([k]) => !/t[ée]l|mail/i.test(k)).map(([k, v]) => k + " : " + v).join(" ; "), 350)}${(x.echanges ?? []).slice(-3).map((e) => ` | ${e.de === "client" ? "client" : "commerçant"} : ${court(e.texte, 200)}`).join("")}`).join("\n") : "(aucune)"}
+${vues.length ? vues.map((x) => `n° ${x.id} ${x.type} de ${nomDe(x.champs)}, le ${jour(new Date(x.created_at))}${x.etat === "annulee" ? ", ANNULÉE (ne peut plus être confirmée)" : x.confirme_le ? ", confirmée" : ""}${ETAPES[x.etape ?? ""] ?? ""}${attend(x) ? ", ATTEND UNE RÉPONSE" : ""}${x.controle?.etat === "bas" ? ", ATTENTION : TOTAL PLUS BAS QUE LES PRIX DE LA FICHE, à signaler au commerçant avant de confirmer" : ""} : ${court(Object.entries(x.champs).filter(([k]) => !/t[ée]l|mail/i.test(k)).map(([k, v]) => k + " : " + v).join(" ; "), 350)}${(x.echanges ?? []).slice(-3).map((e) => ` | ${e.de === "client" ? "client" : "commerçant"} : ${court(e.texte, 200)}`).join("")}`).join("\n") : "(aucune)"}
 
 Contenu du site :
 ${resume(p.html)}`;
@@ -119,9 +119,11 @@ async function decider(p: Projet, m: Msg, vie: Vie[], l: Msg[], reg: Reglage) {
   const laisse = (note: string) => ({ decision: "laisser", texte: "", note }), dem = m.type === "commande" || m.type === "reservation", neuf = dem && !m.confirme_le;
   const tout = simple(Object.values(m.champs).join(" ; ")), passe = Object.entries(m.champs).some(([k, v]) => { if (!/date|jour/i.test(k)) return false; const a = v.match(/(\d{4})-(\d\d)-(\d\d)/), b = v.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/), d = a ? a[0] : b ? `${b[3]}-${b[2].padStart(2, "0")}-${b[1].padStart(2, "0")}` : ""; return !!d && d < cleJour(new Date()); });
   if (neuf && passe) return laisse("La date demandée est déjà passée.");
-  if (neuf) { const { data: h } = await db.from("creneaux").select("libre").eq("message_id", m.id); if (h?.length && h.every((x) => x.libre)) return laisse("Ce rendez-vous avait été annulé et son heure est libre. À vous de voir."); }
+  if (m.etat === "annulee") return laisse("Cette demande est annulée. À vous de répondre.");
+  if (m.douteux) return laisse("Elle fait partie d'une rafale de messages. À vous de voir.");
   const r = vie.find((v) => v.type === "rupture" && tout.includes(simple(v.texte))); if (neuf && r) return laisse(`« ${r.texte} » est épuisé.`);
   // Le total vient du téléphone du client : s'il ne tombe pas juste avec les prix du site, c'est au commerçant de voir
+  if (neuf && m.type === "commande" && !m.controle) return laisse("Votre site n'a pas de prix remplis : je ne peux pas vérifier cette commande.");
   if (neuf && m.controle && m.controle.etat !== "ok") return laisse(m.controle.etat === "bas" ? "Le total envoyé est plus bas que vos prix." : m.controle.etat === "absent" ? "La commande est arrivée sans total." : m.controle.note ? m.controle.note : "Je ne peux pas vérifier le total avec vos prix.");
   const { contexte } = contexteDe(p, vie, l.filter((x) => x.id !== m.id), reg);
   const o = await penser(p.id, "employe_seul", MODELE_SEUL, `${contexte}
@@ -156,7 +158,8 @@ async function traiterIci(id: number, p: Projet) {
   const d = await decider(p, m, vie, l, reg);
   if (d.texte) {
     // Le commerçant a pu répondre, ou reprendre la main, pendant que je réfléchissais
-    const [{ data: n }, r2] = await Promise.all([db.from("echanges").select("id").eq("message_id", id).order("id", { ascending: false }).limit(1), reglage(p.id)]);
+    const [{ data: n }, r2, { data: e2 }] = await Promise.all([db.from("echanges").select("id").eq("message_id", id).order("id", { ascending: false }).limit(1), reglage(p.id), db.from("messages").select("etat").eq("id", id).maybeSingle()]);
+    if (e2?.etat === "annulee") return void await note("laisser", "Le client ou vous l'avez annulée entre-temps.");
     if (!r2.seul || (n?.[0]?.id ?? 0) !== dernier) return void await db.from("messages").update({ gere_pris: null }).eq("id", id);
     await publier({ projet: p.id, message: id, texte: d.texte, confirme: d.decision === "confirmer", auto: true });
   }

@@ -17,6 +17,7 @@ PGRST_DB_URI="$TEST_DB" PGRST_DB_SCHEMAS=public PGRST_DB_EXTRA_SEARCH_PATH=publi
 for _ in $(seq 50); do curl -s -o /dev/null http://127.0.0.1:54330/ && break; sleep .2; done
 E=0
 echo "=== Serveur et base ==="; "${DENO:-deno}" test -A --no-check --no-lock --node-modules-dir=none "$ICI/serveur.test.ts" || E=1
+echo; echo "=== Robot : des centaines de coups au hasard ==="; "${DENO:-deno}" test -A --no-check --no-lock --node-modules-dir=none "$ICI/robot.test.ts" || E=1
 echo; echo "=== Écrans ==="; python3 "$ICI/ecrans.py" || E=1
 echo; [ $E = 0 ] && echo "✅ Aucune erreur n'est revenue." || echo "❌ Au moins une erreur est revenue : regardez les noms ci-dessus."
 exit $E
