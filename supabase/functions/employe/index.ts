@@ -144,17 +144,20 @@ ${m.echanges.slice(-10).map((e) => `${e.de === "client" ? "Client" : "Boutique"}
   return { decision: o.decision as string, texte, note };
 }
 async function traiter(id: number) {
-  const { data: x } = await db.from("messages").select("project_id,projects(id,title,publie_html,html,fuseau)").eq("id", id).single();
+  const { data: x } = await db.from("messages").select("project_id,projects(id,title,publie_html,html,fuseau,owner)").eq("id", id).single();
   // deno-lint-ignore no-explicit-any
   const q = x!.projects as any, p: Projet = { id: q.id, title: q.title, html: q.publie_html || q.html };
-  return await lieu.run(q.fuseau || "Europe/Paris", () => traiterIci(id, p));
+  return await lieu.run(q.fuseau || "Europe/Paris", () => traiterIci(id, p, q.owner));
 }
-async function traiterIci(id: number, p: Projet) {
+async function traiterIci(id: number, p: Projet, owner: string | null) {
   const [vie, l, reg] = await Promise.all([enCours(p.id), demandes(p.id, id), reglage(p.id)]), m = l.find((y) => y.id === id), dernier = m?.echanges.at(-1)?.id ?? 0;
   const note = (decision: string, n: string) => db.from("messages").update({ gere_jusqua: dernier, gere_pris: null, gere_decision: decision, gere_note: n, gere_le: new Date().toISOString() }).eq("id", id).throwOnError();
   if (!m) return void await db.from("messages").update({ gere_jusqua: 0, gere_pris: null }).eq("id", id);
   const depuis = Date.now() - 86400000, auto = l.flatMap((y) => y.echanges.filter((e) => e.auto && Date.parse(e.created_at) > depuis).map(() => y.id));
   if (auto.length >= 80 || auto.filter((y) => y === id).length >= 6) return void await note("laisser", "J'ai déjà beaucoup répondu aujourd'hui, je vous laisse la main.");
+  // Budget d'IA du mois : des inconnus qui écrivent sans fin ne font plus grimper la facture
+  const { data: vide, error: ei } = await db.rpc("ia_epuisee", { p_user: owner }); if (ei) throw ei;
+  if (vide) return void await note("laisser", "J'ai beaucoup travaillé ce mois-ci : je vous laisse celle-ci.");
   const d = await decider(p, m, vie, l, reg);
   if (d.texte) {
     // Le commerçant a pu répondre, ou reprendre la main, pendant que je réfléchissais
@@ -279,6 +282,7 @@ Deno.serve(async (req) => {
       const { data: d } = await db.rpc("droits", { p_user: u.user.id, p_project: null }), paye = Date.parse(p.actif_jusqua ?? "") > Date.now();
       const q = db.from("journal").select("id", { count: "exact", head: true }).eq("user_id", u.user.id).eq("action", "employe"), { count } = await (paye ? q.gte("created_at", new Date(Date.now() - 86400000).toISOString()) : q);
       if (!d?.admin && (count ?? 0) >= (paye ? 60 : 15)) return json({ erreur: paye ? "Vous m'avez beaucoup sollicité aujourd'hui. On reprend demain." : "Les essais offerts avec l'employé sont terminés pour ce compte." }, 429);
+      if (paye) { const { data: vide, error: ei } = await db.rpc("ia_epuisee", { p_user: u.user.id }); if (ei) throw ei; if (vide) return json({ erreur: "J'ai beaucoup travaillé ces 30 derniers jours. Vous pouvez toujours changer vos prix et répondre vous-même à vos clients." }, 429); }
       const h = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("imagine:" + ((req.headers.get("x-forwarded-for") || "").split(",")[0].trim() || "inconnu"))))].map((x) => x.toString(16).padStart(2, "0")).join("");
       const { data: j } = await db.from("journal").insert({ ip_hash: h, action: "employe", user_id: u.user.id, project_id: p.id }).select("id").single().throwOnError(); du = j!.id;
       const [vie, l, reg] = await Promise.all([enCours(p.id), demandes(p.id), reglage(p.id)]), r = await demander(p, fil, vie, l, reg);

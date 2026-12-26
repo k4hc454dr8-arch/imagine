@@ -197,7 +197,7 @@ nav.bar button[aria-current=page] svg{filter:drop-shadow(0 3px 3px var(--ombre))
 <script src="cadre.js?v=14"></script>
 <script src="outils.js?v=14"></script>
 <script src="styles.js?v=1"></script>
-<script src="legal.js?v=2"></script>
+<script src="legal.js?v=3"></script>
 <script>
 const API = "https://ojvtvkfuhqxzgktinoli.supabase.co/functions/v1/creer";
 const API2 = "https://ojvtvkfuhqxzgktinoli.supabase.co/functions/v1/publier";
@@ -458,7 +458,7 @@ function ecranCreer(msg) {
   <details class="card emp offreemp" style="margin-top:18px"><summary><span class="ebadge" aria-hidden="true">🙋</span><span><b>Un employé, si vous voulez</b><small>Les autres créent votre site. Imagine s'en occupe.</small></span></summary><ul class="avant" style="margin:0">${EMPLOYE_FAIT}</ul><p class="lab" style="margin:0">Il est proposé avec votre site. Vous le gardez ou le retirez d'un doigt.</p></details>
   <div class="prix"><p class="t">Tarif simple</p>
     <div class="deux"><div class="card"><b>Offert</b><span>Une création complète, site ou app, avec son aperçu, et de quoi la changer plusieurs dizaines de fois.</span></div>
-    <div class="card fort"><b>${euros(TARIF.mise_en_ligne)}</b><span>Votre projet en ligne avec son nom de domaine en .fr, messages reçus, changements à volonté. Puis ${euros(TARIF.mois)} par mois, après ${TARIF.jours_inclus} jours inclus. Arrêt quand vous voulez.</span></div></div></div>${liensLegal()}`;
+    <div class="card fort"><b>${euros(TARIF.mise_en_ligne)}</b><span>Votre projet en ligne avec son nom de domaine en .fr, messages reçus, changements à volonté pour un usage normal. Puis ${euros(TARIF.mois)} par mois, après ${TARIF.jours_inclus} jours inclus. Arrêt quand vous voulez.</span></div></div></div>${liensLegal()}`;
   if (connecte()) publier({ action: "droits" }).then((d) => { const o = $("#offre"); if (!o) return; if (d.admin) { const c = $("#clip"); c.classList.remove("hidden"); c.onclick = () => (location.hash = "#clip"); } o.textContent = d.admin ? "Compte administrateur : créations illimitées" : d.creations > 0 ? `${d.creations} création${d.creations > 1 ? "s" : ""} disponible${d.creations > 1 ? "s" : ""}` : d.sites ? "Créations du mois utilisées" : "Création offerte utilisée"; }).catch(() => {});
   if (cours) $("#cours").onclick = () => ecranConstruction(cours.idee, cours.modif, cours);
   const va = (m) => { magie = m; gardeMagie(); location.hash = "#baguette"; };
@@ -1192,7 +1192,7 @@ function ecranOffre(msg) {
   ${l.length ? `<p class="note">Choisissez le projet à mettre en ligne :</p><div class="list">${l.map((p) => `<button class="item" type="button" data-id="${esc(p.id)}"><b>${esc(p.title)}</b>${IC.arrow}</button>`).join("")}</div>` : ""}`;
   document.querySelectorAll(".item").forEach((b) => b.onclick = () => (location.hash = "#p/" + b.dataset.id)); scrollTo(0, 0);
 }
-const detailPrix = (k) => `<ul class="avant"><li>Votre ${k === "appli" ? "app" : "site"} en ligne avec son propre nom en .fr, renouvelé tant que vous êtes abonné</li><li>Messages, réservations et commandes reçus</li><li>Changements à volonté et 3 nouvelles créations par mois</li></ul><p class="tarif"><b>${euros(TARIF.mise_en_ligne)}</b> aujourd'hui, ${TARIF.jours_inclus} jours inclus<br>puis ${euros(TARIF.mois)} par mois, sans engagement</p>`;
+const detailPrix = (k) => `<ul class="avant"><li>Votre ${k === "appli" ? "app" : "site"} en ligne avec son propre nom en .fr, renouvelé tant que vous êtes abonné</li><li>Messages, réservations et commandes reçus</li><li>Changements à volonté pour un usage normal, et 3 nouvelles créations par mois</li></ul><p class="tarif"><b>${euros(TARIF.mise_en_ligne)}</b> aujourd'hui, ${TARIF.jours_inclus} jours inclus<br>puis ${euros(TARIF.mois)} par mois, sans engagement</p>`;
 
 /* ---------- Mise en ligne ---------- */
 const enAdresse = (t) => String(t || "").split(/ [–|·:-] /)[0].normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 40).replace(/^-+|-+$/g, "");

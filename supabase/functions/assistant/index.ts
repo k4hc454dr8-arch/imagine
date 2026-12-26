@@ -234,6 +234,9 @@ Deno.serve(async (req) => {
       if (!erreurs.length) return json({ ok: true });
       const { count } = await db.from("journal").select("id", { count: "exact", head: true }).eq("action", "corriger").eq("project_id", p.id).gte("created_at", depuis());
       if ((count ?? 0) >= 6) return json({ erreur: "Limite de corrections atteinte." }, 429);
+      // Réparer avant de payer reste possible un peu au-delà de l'essai : sinon la mise en ligne serait bloquée
+      const { data: vide, error: ei } = await db.rpc("ia_epuisee", { p_user: user.id, p_marge: 0.8 }); if (ei) throw ei;
+      if (vide) return json({ erreur: "Vous avez beaucoup utilisé l'IA. Écrivez-nous dans « Aide » pour cette réparation." }, 429);
       await db.from("journal").insert({ ip_hash: h, action: "corriger", project_id: p.id });
       const { texte, arret } = await claude(await consigne("retouche"), `Fichier HTML actuel :\n\n${p.html}\n\nUn contrôle automatique sur téléphone a trouvé ces problèmes. Corrige leur cause sans rien changer d'autre. Pour une image introuvable, remplace-la par un fond en CSS ou un dessin SVG simple, pas par une autre adresse d'image.\n- ${erreurs.join("\n- ")}`, 16000, 120000, p.id);
       if (arret !== "end_turn" || !retouche(p.html, texte)) return json({ erreur: "Correction impossible." }, 422);

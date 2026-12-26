@@ -102,6 +102,27 @@ async function avancer(d: Ligne) {
   } finally { await db.from("domaines").update({ verrou: null }).eq("id", d.id); }
 }
 
+// Renouvelé tant que le client est abonné, et plus après : OVH renouvelle tout seul par défaut, aux frais d'Imagine
+async function renouvelle(id: string, voulu: boolean) {
+  const { data: d } = await db.from("domaines").select("*,projects(owner,title)").eq("id", id).single(); if (!d) return;
+  const ou = "/domain/" + d.domaine + "/serviceInfos";
+  try {
+    const i = await ovh("GET", ou);
+    if (i.renew?.automatic !== voulu || i.renew?.deleteAtExpiration) {
+      await ovh("PUT", ou, { renew: { ...(i.renew ?? {}), automatic: voulu, deleteAtExpiration: false } });
+      if ((await ovh("GET", ou)).renew?.automatic !== voulu) throw new Error("OVH n'a pas pris le changement"); // on relit : la réponse d'OVH est vide
+    }
+    const { data: fait } = await db.from("domaines").update({ renouvelle: voulu, essais: 0, note: null, maj: new Date().toISOString() }).eq("id", id).select("id").throwOnError();
+    if (!voulu && fait?.length && d.projects?.owner) {
+      const a = (await db.auth.admin.getUserById(d.projects.owner)).data.user?.email;
+      if (a) await courriel(a, `Votre nom ${d.domaine}`, `Votre abonnement Imagine est arrêté. Le nom ${d.domaine} reste à vous jusqu'à la fin de l'année déjà payée${i.expiration ? " (" + new Date(i.expiration).toLocaleDateString("fr-FR") + ")" : ""}, mais il ne sera plus renouvelé.\n\nPour le garder ailleurs, écrivez-nous dans « Aide » : nous vous donnons le code de transfert. Si vous vous réabonnez avant cette date, il sera de nouveau renouvelé.`).catch((e) => console.error(e));
+    }
+  } catch (e) {
+    const m = (e as Error).message; console.error("renouvellement", d.domaine, m); await maj(id, { essais: d.essais + 1, note: m });
+    if (d.essais === 0) await previent(d, `${voulu ? "À RENOUVELER : le client est abonné" : "À NE PLUS RENOUVELER : l'abonnement est arrêté"}. Imagine n'a pas pu le régler chez OVH (${m}). Faites-le à la main, Imagine réessaie toutes les 6 heures.`);
+  }
+}
+
 // Installe le programme qui affiche les sites chez Cloudflare
 async function installer() {
   const compte = (await cf("GET", "/accounts"))[0].id, base = `/accounts/${compte}/workers`;
@@ -161,7 +182,9 @@ Deno.serve(async (req) => {
         const { data: l2 } = await db.from("domaines").select("*,projects!inner(abonnement)").eq("etat", "choisi").not("projects.abonnement", "is", null).order("maj").limit(20);
         const l = [...(l1 ?? []), ...(l2 ?? [])];
         for (const d of l) await avancer(d);
-        return json({ ok: true, n: l.length });
+        const { data: r, error: er } = await db.rpc("renouvellements"); if (er) throw er;
+        for (const x of (r ?? []) as { id: string; voulu: boolean }[]) await renouvelle(x.id, x.voulu);
+        return json({ ok: true, n: l.length, renouvellements: r?.length ?? 0 });
       }
       if (!/^[a-z0-9-]+\.(fr|com)$/.test(b.domaine ?? "")) return json({ erreur: "Interdit." }, 403);
       if (b.quoi === "fiche") { const l = await ovh("GET", "/domain/contact"), n = Math.max(...l.map((x: Ligne) => x.id)); return json({ contact: n, essai: await panier(b.domaine, n).then((x) => x.ttc, (e) => e.message) }); }

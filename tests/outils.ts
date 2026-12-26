@@ -12,6 +12,7 @@ for (const [n, v] of Object.entries({ SUPABASE_URL: BASE, SUPABASE_SERVICE_ROLE_
 
 type Faux = { mails: { to: string[]; subject: string; text: string }[]; ia: (corps: { system: string; messages: { content: string }[]; stream?: boolean }) => string; iaRecu: string[]; stripe: (methode: string, chemin: string, corps: URLSearchParams) => unknown; ovh: (methode: string, chemin: string) => unknown; page: string; effaces: string[] };
 export const faux: Faux = { mails: [], ia: () => "{}", iaRecu: [], stripe: () => ({}), ovh: () => ({}), page: "", effaces: [] };
+export const fichiers = new Map<string, Uint8Array>(); // le faux stockage privé
 const vrai = globalThis.fetch, rep = (x: unknown, s = 200) => new Response(JSON.stringify(x), { status: s, headers: { "content-type": "application/json" } });
 const programmes: Record<string, (r: Request) => Promise<Response>> = {};
 globalThis.fetch = (async (a: string | URL | Request, o?: RequestInit) => {
@@ -23,6 +24,13 @@ globalThis.fetch = (async (a: string | URL | Request, o?: RequestInit) => {
     if (c === "user") { const p = await personne((r.headers.get("authorization") ?? "").slice(7)); return p ? rep(p) : rep({ msg: "non" }, 401); }
     if (c === "admin/generate_link") return rep({ id: crypto.randomUUID(), email: "x@y.fr", email_otp: "123456", action_link: "https://x.fr", hashed_token: "h", redirect_to: "", verification_type: "magiclink" });
     if (c.startsWith("admin/users/")) { const p = await personne(c.slice(12)); return p ? rep(p) : rep({ msg: "non" }, 404); }
+  }
+  if (/^\/storage\/v1\/object\/(list\/)?sauvegardes/.test(u.pathname)) {
+    const nom = u.pathname.split("sauvegardes/")[1];
+    if (r.method === "DELETE") { for (const x of (await r.json()).prefixes ?? []) fichiers.delete(x); return rep([]); }
+    if (u.pathname.includes("/list/")) return rep([...fichiers.keys()].map((name) => ({ name })));
+    if (r.method === "GET") return fichiers.has(nom) ? new Response(fichiers.get(nom) as BodyInit) : rep({ message: "absent" }, 404);
+    const f = (r.headers.get("content-type") ?? "").includes("multipart") ? await ([...(await r.formData()).values()].find((x) => typeof x !== "string") as File).arrayBuffer() : await r.arrayBuffer(); fichiers.set(nom, new Uint8Array(f)); return rep({ Key: nom, Id: "1" });
   }
   if (u.pathname.startsWith("/storage/v1/")) { if (r.method === "DELETE") faux.effaces.push(...((await r.json()).prefixes ?? [])); return rep([]); }
   if (u.hostname === "api.resend.com") { faux.mails.push(await r.json()); return rep({ id: "1" }); }
@@ -40,7 +48,7 @@ const enFond: Promise<unknown>[] = [];
 // deno-lint-ignore no-explicit-any
 (globalThis as any).EdgeRuntime = { waitUntil: (p: Promise<unknown>) => enFond.push(p) };
 const servir = Deno.serve;
-for (const n of ["publier", "employe", "compte", "creer", "assistant", "paiement", "domaine", "donnees", "partage"]) {
+for (const n of ["publier", "employe", "compte", "creer", "assistant", "paiement", "domaine", "donnees", "partage", "sauvegarde"]) {
   // deno-lint-ignore no-explicit-any
   (Deno as any).serve = (f: any) => { programmes[n] = f; };
   await import(`file://${SOURCE}/supabase/functions/${n}/index.ts`);

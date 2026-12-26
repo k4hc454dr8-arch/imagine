@@ -1,5 +1,5 @@
 // Un test par erreur trouvée le 25/12/2026. A = première série, B = deuxième série.
-import { appel, faux, HTML, neuf, personne, projet, SOURCE, sql, vraiQue } from "./outils.ts";
+import { appel, faux, fichiers, HTML, neuf, personne, projet, SOURCE, sql, vraiQue } from "./outils.ts";
 const configato = (await sql`select html, publie_html from projects where slug = 'configato'`)[0]; // avant le premier nettoyage
 const test = (nom: string, f: () => Promise<void>) => Deno.test({ name: nom, sanitizeOps: false, sanitizeResources: false, fn: async () => { await neuf(); await f(); } });
 const J = 864e5, demain = (h: string, n = 2) => new Date(Date.now() + n * J).toISOString().slice(0, 10) + "T" + h;
@@ -331,6 +331,52 @@ test("F4 · Une saisie abîmée ne fait jamais tomber le serveur", async () => {
   const u = await personne(), p = await projet(u), Z = String.fromCharCode(0), r = await appel("publier", commande(p.slug, { Message: "a" + Z + "b", ["c" + Z]: "d", Note: "le texte \\u0000 écrit" })); vraiQue(r.ok, "la commande passe", r);
   const [m] = await sql`select champs from messages`; vraiQue(m.champs.Message === "ab" && m.champs.c === "d" && m.champs.Note.includes("u0000"), "nettoyée, sans toucher au reste", m.champs);
   vraiQue((await appel("partage", { slug: p.slug, op: "creer", etat: { a: "x" + Z } })).r?.code, "le partage"); for (const n of [1e20, {}, "x", -1, null]) vraiQue((await appel("publier", { action: "confirmer_message", message: n }, u)).statut === 404, "numéro absurde");
+});
+
+// ─── Erreurs GRAVES (26/12/2026) ───
+const depense = (projet: string, dollars: number, quand = "0 days") => sql`insert into usage_ia(project_id, modele, entree, sortie, created_at) values (${projet}, 'claude-sonnet-5-6', 0, ${Math.round(dollars * 1e5)}, now() - ${quand}::interval)`;
+test("G1 · Un abonné à 5 € ne peut pas coûter des centaines d'euros d'IA", async () => {
+  const u = await personne("jo@test.fr"), p = await projet(u), parle = () => appel("assistant", { action: "discuter", id: p.id, token: "t", fil: [{ de: "moi", t: "salut" }] }, u); faux.ia = () => '{"message":"ok","decision":"repondre","texte":"Bonjour","note":"x"}';
+  await depense(p.id, 4.5); await depense(p.id, 300, "40 days"); vraiQue((await parle()).statut === 200, "un usage normal passe, l'ancien mois ne compte plus"); await depense(p.id, 1); faux.iaRecu = [];
+  const r = await parle(); vraiQue(r.statut === 402 && /30 derniers jours/.test(r.erreur), "au-delà, on s'arrête avec le bon mot", r); vraiQue((await appel("creer", { action: "modifier", id: p.id, token: "t", demande: "change le titre" }, u)).statut === 402, "changer aussi"); vraiQue((await appel("assistant", { action: "corriger", id: p.id, token: "t", erreurs: ["x"] }, u)).statut === 429, "réparer aussi");
+  await sql`insert into employes(projet, actif, seul, depuis) values (${p.id}, true, true, now() - interval '1 day')`; vraiQue((await appel("employe", { action: "parler", id: p.id, fil: [{ de: "moi", t: "coucou" }] }, u)).statut === 429, "l'employé aussi");
+  await appel("publier", commande(p.slug)); await tour(); const [m] = await sql`select gere_decision from messages`; vraiQue(m.gere_decision === "laisser" && !faux.iaRecu.length, "la commande d'un inconnu est laissée au commerçant, sans payer l'IA", m);
+  vraiQue((await appel("publier", { action: "fiche", id: p.id, valeurs: { prix_pommes: "12" } }, u)).ok, "ses prix restent modifiables"); await projet(u); vraiQue((await parle()).statut === 200, "deux sites payés : deux budgets");
+  await sql`update clients set admin = true where user_id = ${u}`; await depense(p.id, 50); vraiQue((await parle()).statut === 200, "l'administrateur n'est pas limité");
+});
+
+test("G2 · Codes de connexion : personne ne peut vider les e-mails ni bloquer un compte", async () => {
+  const code = (email: string, ip: string) => appel("publier", { action: "lien_connexion", email }, undefined, ip), vieillit = () => sql`update envois set created_at = created_at - interval '61 minutes'`; let n = 0;
+  await personne("cible@test.fr");
+  for (let h = 0; h < 12; h++) { for (let i = 0; i < 20; i++) if ((await code(`x${h}-${i}@test.fr`, "6.6.6.6")).ok) n++; await vieillit(); } vraiQue(n === 25, "25 par jour depuis une connexion", n);
+  for (let c = 0; c < 6; c++) for (let i = 0; i < 12; i++) await code(`y${c}-${i}@test.fr`, "7.7.7." + c); vraiQue(faux.mails.length === 40, "40 adresses inconnues par jour au plus", faux.mails.length);
+  vraiQue((await code("inconnue@test.fr", "8.8.8.8")).repli === true, "au-delà : l'e-mail de secours, jamais un refus"); vraiQue((await code("cible@test.fr", "8.8.8.8")).code, "un compte existant reçoit toujours son code");
+  for (let i = 0; i < 8; i++) { await sql`update envois set created_at = created_at - interval '50 seconds'`; await code("cible@test.fr", "9.9.9.9"); } vraiQue((await code("cible@test.fr", "1.2.3.4")).code, "un inconnu qui insiste ne bloque pas le vrai propriétaire");
+  vraiQue((await code("cible@test.fr", "1.2.3.4")).statut === 429, "deux clics de suite : un seul e-mail");
+});
+
+test("G3 · Nom en .fr : renouvelé si le client paie, arrêté sinon, et jamais en silence", async () => {
+  await personne("patron@test.fr", true); const u = await personne("jo@test.fr"), a = await projet(u), b = await projet(u, { actif_jusqua: new Date(Date.now() - J) }), chez: Record<string, boolean> = { "a.fr": true, "b.fr": true }, avance = () => appel("domaine", { action: "avancer", jeton: "cle-de-test" }), etat = async (d: string) => (await sql`select renouvelle from domaines where domaine = ${d}`)[0].renouvelle; let casse = false, puts = 0;
+  await sql`insert into domaines(projet, domaine, etat) values (${a.id}, 'aaa.fr', 'actif'), (${b.id}, 'bbb.fr', 'actif')`; Object.assign(chez, { "aaa.fr": true, "bbb.fr": true });
+  const vieux = globalThis.fetch;
+  // deno-lint-ignore no-explicit-any
+  globalThis.fetch = (async (x: any, o: any) => { const s = String(x.url ?? x), m = s.match(/domain\/(aaa\.fr|bbb\.fr)\/serviceInfos/); if (!m) return vieux(x, o); if (o?.method === "PUT") { puts++; if (casse) return new Response('{"message":"non"}', { status: 403 }); chez[m[1]] = JSON.parse(o.body).renew.automatic; return new Response("null"); } return new Response(JSON.stringify({ expiration: "2027-06-01", renew: { automatic: chez[m[1]], deleteAtExpiration: false, forced: false, period: 12 } })); }) as typeof fetch;
+  try {
+    await avance(); vraiQue(chez["aaa.fr"] && !chez["bbb.fr"] && await etat("aaa.fr") === true && await etat("bbb.fr") === false && puts === 1, "payé renouvelé, arrêté non", { chez, puts }); vraiQue(faux.mails.filter((m) => m.to[0] === "jo@test.fr" && m.text.includes("bbb.fr")).length === 1, "le client est prévenu une fois");
+    await avance(); vraiQue(puts === 1 && faux.mails.length === 1, "rien n'est refait"); await sql`update projects set actif_jusqua = now() + interval '30 days' where id = ${b.id}`; await avance(); vraiQue(chez["bbb.fr"] === true, "il revient : de nouveau renouvelé");
+    casse = true; await sql`update projects set actif_jusqua = now() - interval '1 day' where id = ${b.id}`; await avance(); await avance(); vraiQue(faux.mails.filter((m) => m.to[0] === "patron@test.fr" && /à la main/.test(m.text)).length === 1, "si OVH refuse, l'administration est prévenue, une fois", faux.mails.map((m) => m.subject));
+    const [j] = await sql`select command from cron.job where jobname = 'domaines'`; await sql`update domaines set maj = now() - interval '7 hours'`; await sql.unsafe(j.command); vraiQue((await sql`select 1 from net.appels`).length === 1, "la tâche automatique se réveille");
+  } finally { globalThis.fetch = vieux; }
+});
+
+test("G4 · Copie de secours : tout revient après un effacement, rien n'est écrasé", async () => {
+  fichiers.clear(); const u = await personne(), p = await projet(u, { slug: "aaa-aaa" }), q = await projet(u), S = (b: object) => appel("sauvegarde", { jeton: "cle-de-test", ...b }); vraiQue((await appel("sauvegarde", { action: "copier" })).statut === 403, "interdit sans la clé");
+  await appel("publier", rdv(p.slug, demain("10:00"))); await appel("publier", commande(q.slug)); await sql`insert into messages(project_id, type, champs, ip_hash) select ${p.id}, 'contact', '{"Nom":"x"}', 'x' from generate_series(1, 450)`; const [m0] = await sql`select id from messages order by id limit 1`; await appel("publier", { action: "repondre_message", message: m0.id, texte: "Bonjour" }, u);
+  const compte = async () => (await sql`select (select count(*) from projects) p, (select count(*) from messages) m, (select count(*) from echanges) e, (select count(*) from creneaux) c`)[0], avant = JSON.stringify(await compte());
+  const r = await S({ action: "copier" }); vraiQue(r.ok && r.lignes.messages === 452, "copie complète", r); const brut = await new Response(new Blob([fichiers.get(r.nom)! as BlobPart]).stream().pipeThrough(new DecompressionStream("gzip"))).text(); vraiQue(!brut.includes("cle-de-test") && !brut.includes('"secret"'), "aucune clé secrète dedans");
+  await sql`delete from projects`; const x = await S({ action: "remettre", nom: r.nom, projet: p.id }); vraiQue(x.remis.projects === 1 && x.remis.messages === 451, "un seul projet peut revenir", x); await S({ action: "remettre", nom: r.nom }); vraiQue(JSON.stringify(await compte()) === avant, "tout est revenu", [avant, await compte()]);
+  await sql`update projects set title = 'Changé depuis' where id = ${p.id}`; await S({ action: "remettre", nom: r.nom }); vraiQue((await sql`select title from projects where id = ${p.id}`)[0].title === "Changé depuis" && JSON.stringify(await compte()) === avant, "rien n'est écrasé ni doublé"); vraiQue((await appel("publier", rdv(p.slug, demain("10:00")), undefined, "2.2.2.2")).statut === 409, "l'heure réservée est de nouveau bloquée");
+  for (let i = 1; i <= 9; i++) fichiers.set(`2026-11-0${i}.json.gz`, new Uint8Array()); await S({ action: "copier" }); vraiQue(fichiers.size === 7 && fichiers.has(r.nom), "7 jours gardés", [...fichiers.keys()]);
 });
 
 Deno.test("Fermeture de la base d'essai", { sanitizeOps: false, sanitizeResources: false }, () => sql.end());
