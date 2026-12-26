@@ -473,6 +473,11 @@ test("G9 · Un compte perdu par accident revient avec son profil, ses photos et 
   const [a, b] = await remets({ accident: true }); vraiQue(await photo(u) === avant, "tout est revenu, à l'identique", [avant, await photo(u)]); vraiQue(a.complet && b.complet, "remise complète", [a, b]); const [k] = await sql`select encrypted_password, confirmation_token, recovery_token from auth.users where id = ${u}`; vraiQue(k.encrypted_password === "" && k.confirmation_token === "" && k.recovery_token === "", "secrets vides, pas absents : la connexion par code marche", k);
 });
 
+test("G9b · La remise marche aussi quand la base cherche par l'index, comme sur le vrai serveur", async () => {
+  fichiers.clear(); const { u } = await complet("index@test.fr"), avant = await photo(u), remets = await deuxCopies(); await sql`delete from auth.users where id = ${u}`; await sql`alter function remettre_lignes(text, jsonb, timestamptz, boolean) set enable_seqscan = off`; await sql`alter function remettre_lignes(text, jsonb, timestamptz, boolean) set plan_cache_mode = force_generic_plan`;
+  try { const [a, b] = await remets({ accident: true }); vraiQue(a.complet && b.complet && await photo(u) === avant, "tout revient", [a.message, b.message]); } finally { await sql`alter function remettre_lignes(text, jsonb, timestamptz, boolean) reset all`; }
+});
+
 test("G10 · Un compte effacé exprès ne revient pas, même en déclarant un accident", async () => {
   fichiers.clear(); const a = await complet("a@test.fr"), b = await complet("b@test.fr"), c = await complet("c@test.fr"), d = await complet("d@test.fr"), remets = await deuxCopies(), dAvant = await photo(d.u);
   // a : effacé par le service des comptes. b : efface son compte Imagine avec le vrai programme, garde Mélodie. c : efface Mélodie, garde Imagine.

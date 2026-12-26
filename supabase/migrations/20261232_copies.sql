@@ -51,7 +51,7 @@ end $f$;
 drop function public.remettre_lignes(text, jsonb);
 create function public.remettre_lignes(p_table text, p_lignes jsonb, p_le timestamptz, p_accident boolean default false) returns jsonb language plpgsql security definer set search_path to 'public', 'extensions' as $f$
 declare s text := case when p_table like '%.%' then split_part(p_table, '.', 1) else 'public' end; t text := split_part(p_table, '.', case when p_table like '%.%' then 2 else 1 end); app text := case when p_table like 'melodie%' then 'melodie' when p_table not like '%.%' then 'imagine' end;
-  x jsonb; c text; pk text; meme text; k int; la boolean; v boolean; a boolean; uid uuid; pid uuid; cle text; lim timestamptz := p_le - interval '1 minute';
+  x jsonb; c text; pk text; meme text; k int; la boolean; v boolean; a boolean; uid uuid; pid uuid; fid uuid; cle text; lim timestamptz := p_le - interval '1 minute';
   remis int := 0; deja int := 0; raccordes int := 0; partis jsonb := '[]'; manque jsonb := '[]'; raison text;
 begin
   if p_table not in ('auth.users','auth.identities','clients','projects','versions_site','messages','echanges','creneaux','vie','employes','photos','dessins','domaines','visiteurs','elements','reactions','groupes','groupe_membres','adresses_anciennes','signalements','journal','usage_ia','consignes','melodie_comptes','melodie_mouvements','melodie_commandes','melodie_taches','melodie_essais','minimalin.familles') then raise exception 'table refusée'; end if;
@@ -66,8 +66,9 @@ begin
       if p_table = 'photos' and pid is not null then update photos p set project_id = pid where p.id = (x->>'id')::bigint and p.project_id is null and exists (select 1 from projects q where q.id = pid); get diagnostics k = row_count; raccordes := raccordes + k; end if;
       continue;
     end if;
+    fid := null; if p_table = 'minimalin.familles' then fid := (x->>'id')::uuid; end if; -- à part : ailleurs, « id » peut être un simple nombre
     select coalesce(bool_or(e.voulu_le >= lim), false), coalesce(bool_or(e.autre_le >= lim), false) into v, a from effaces e
-      where e.quoi = 'famille' and p_table = 'minimalin.familles' and e.id = (x->>'id')::uuid or e.quoi in ('compte', app) and e.id = uid or e.quoi = 'projet' and e.id = pid;
+      where e.quoi = 'famille' and e.id = fid or e.quoi in ('compte', app) and e.id = uid or e.quoi = 'projet' and e.id = pid;
     if v then partis := partis || to_jsonb(cle); continue; end if;
     if a and not p_accident then manque := manque || jsonb_build_object('id', cle, 'raison', 'effacé à la main dans la base : à remettre en déclarant un accident'); continue; end if;
     select string_agg(quote_ident(column_name), ',') into c from information_schema.columns where table_schema = s and table_name = t and is_generated = 'NEVER' and x ? column_name; -- une copie d'avant l'ajout d'une colonne se remet quand même
