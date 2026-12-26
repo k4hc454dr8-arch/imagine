@@ -5,7 +5,7 @@ import { epuise, vieDe } from "./vie.ts";
 import { empreinte, envoisManquants, refus } from "./envois.ts";
 import { alerte, type Controle, controle } from "./prix.ts";
 import { joignable, masque } from "./contact.ts";
-import { type Creneau, ici, lisCreneau, occupes, qui, zone } from "./agenda.ts";
+import { type Creneau, ecritMoment, ici, lisCreneau, occupes, qui, zone } from "./agenda.ts";
 
 // Mise en ligne des projets, comptes clients et signalements.
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
@@ -234,6 +234,7 @@ Deno.serve(async (req) => {
       let suivi: string;
       if (b.creneau && type === "reservation") {
         const r: Creneau | string = lisCreneau(b.creneau, zone(p.fuseau)); if (typeof r === "string") return json({ erreur: r }, 400);
+        ecritMoment(champs, r);
         // Une même connexion ne peut pas remplir l'agenda à elle seule
         const { count: pris } = await db.from("messages").select("id,creneaux!inner(id)", { count: "exact", head: true }).eq("project_id", p.id).eq("ip_hash", h).is("annule_le", null).gte("created_at", depuis);
         if ((pris ?? 0) >= 6) return json({ erreur: "Vous avez déjà réservé plusieurs moments aujourd'hui. Contactez directement le propriétaire." }, 429);

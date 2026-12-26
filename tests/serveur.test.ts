@@ -310,4 +310,16 @@ test("E8 · 20 noms de domaine en attente n'en bloquent pas un autre", async () 
   faux.ovh = (_m, c) => c.includes("/order/9/") ? "delivered" : "checking"; await appel("domaine", { action: "avancer", jeton: "cle-de-test" }); vraiQue((await sql`select etat from domaines where domaine = 'nom8.fr'`)[0].etat !== "commande", "le 9e doit avancer");
 });
 
+test("F1 · Le commerçant lit toujours le vrai jour et la vraie heure d'un rendez-vous", async () => {
+  const p = await projet(await personne()), quand = demain("10:00", 5), j = new Date(quand + "Z").toLocaleDateString("fr-FR", { day: "numeric", month: "long", timeZone: "UTC" }), essai = async (champs: object, debut: string) => { const r = await appel("publier", { ...rdv(p.slug, debut), champs: { ...contact, ...champs }, creneau: { avec: "lea", debut, duree: 60 } }, undefined, crypto.randomUUID()); vraiQue(r.ok, "doit passer", r); return (await sql`select champs from messages order by id desc limit 1`)[0].champs; };
+  const a = await essai({}, quand); vraiQue(a.Date?.includes(j) && a.Heure?.startsWith("10:00"), "oubliés par le site", a);
+  const b = await essai({ Date: j, Heure: "11h" }, quand.replace("T10", "T11")); vraiQue(!b["Créneau réservé"], "déjà écrits : pas de doublon", b);
+  const c = await essai({ Date: "demain", Heure: "9h" }, quand.replace("T10", "T14")); vraiQue(c["Créneau réservé"]?.includes("14:00"), "écrits faux : le vrai moment est ajouté", c);
+});
+
+test("F2 · Une commande livrée et juste n'est pas prise pour une triche", async () => {
+  const h = HTML().replace('"valeur":"10"}', '"valeur":"10"},{"cle":"l","label":"Livraison","type":"prix","valeur":"5"},{"cle":"b","label":"Bûche glacée","type":"prix","valeur":"30"}'), p = await projet(await personne(), { html: h, publie_html: h }), etat = async (c: object) => { await appel("publier", commande(p.slug, c)); return (await sql`select controle from messages order by id desc limit 1`)[0].controle?.etat; };
+  vraiQue(await etat({ Mode: "Livraison", "Adresse de livraison": "3 rue X", Message: "la tarte aux pommes bien cuite svp", Articles: "1 × Tarte aux pommes – 10 €\n1 × Livraison – 5 €", Total: "15 €" }) === "ok", "livraison normale"); vraiQue(await etat({ Message: "et une bûche glacée aussi" }) === "inconnu", "un autre produit cité doit être vérifié");
+});
+
 Deno.test("Fermeture de la base d'essai", { sanitizeOps: false, sanitizeResources: false }, () => sql.end());

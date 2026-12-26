@@ -13,6 +13,15 @@ export function lisCreneau(c: { avec?: unknown; debut?: unknown; duree?: unknown
   if (debut > ici(new Date(Date.now() + 400 * 86400000), fuseau)) return "Cette date est trop lointaine.";
   return { avec: qui(c.avec), debut, duree };
 }
+// Le commerçant doit toujours lire le vrai moment réservé, même si le site oublie de l'écrire ou écrit autre chose
+export function ecritMoment(champs: Record<string, string>, r: Creneau) {
+  const [j, h] = r.debut.split("T"), [hh, mm] = h.split(":"), jour = new Date(j + "T12:00Z").toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+  const cles = Object.keys(champs), tout = Object.values(champs).join(" ; "), [, m, d] = j.split("-");
+  const vuJour = tout.includes(j) || tout.includes(`${d}/${m}`) || new RegExp(`(?<!\\d)0?${Number(d)}(?:er)? ${jour.split(" ")[2]}`, "i").test(tout), vuHeure = new RegExp(`(?<!\\d)0?${Number(hh)} ?(?:h|:) ?${mm === "00" ? "(?:00)?" : mm}(?!\\d)`, "i").test(tout);
+  if (vuJour && vuHeure) return;
+  if (cles.some((k) => /date|jour|heure/i.test(k))) { champs["Créneau réservé"] = `${jour} à ${h}`; return; }
+  champs.Date = jour; champs.Heure = `${h} (${r.duree} min)`; if (r.avec && !tout.toLowerCase().includes(r.avec)) champs.Avec = r.avec;
+}
 // Seulement les moments pris : jamais le nom ni le téléphone des clients
 // deno-lint-ignore no-explicit-any
 export async function occupes(db: any, projet: string, du: unknown, au: unknown, fuseau?: string) {

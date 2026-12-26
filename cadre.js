@@ -207,6 +207,7 @@
         el.textContent = ""; const ok = fait("div", "display:grid;gap:10px;text-align:left"); ok.setAttribute("role", "status"); ok.append(fait("p", "margin:0;font-weight:700;font-size:18px", { textContent: "✓ Demande envoyée" }), fait("p", "margin:0", { textContent: "La réponse arrivera dans « Mes commandes », en bas de l'écran." }));
         const re = fait("button", "font:inherit;color:inherit;background:none;border:" + trait + ";border-radius:12px;min-height:44px;padding:8px 14px;cursor:pointer;justify-self:start", { type: "button", textContent: "Faire une autre demande" }); re.onclick = () => formulaire(el, o); ok.append(re); el.append(ok);
         try { o.apres && o.apres(champs); } catch (y) { console.error(y); }
+        setTimeout(() => { if (ok.isConnected) ok.scrollIntoView({ block: "center" }); }, 60); // la page vient de raccourcir : la réussite reste sous les yeux
       };
       if (controle && type === "commande") blocs.push(lignes); // l'essai vérifie que le panier arrive jusqu'ici
       actualiser(); return Object.freeze({ actualiser });

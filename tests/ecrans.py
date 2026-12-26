@@ -118,11 +118,11 @@ def _(p, S):
         r = essaie(p, h); assert not r['perdus'], f'fausse alerte : {nom} {r["perdus"]}'
 @test('D13 · Le bloc de commande : contact obligatoire, bon total, « envoyé » seulement si c\'est arrivé')
 def _(p, S):
-    global SITE; vieux = SITE; SITE = '<!doctype html><html><head><title>T</title></head><body><div id="c"></div><script>let P=[];const go=()=>window.Imagine.formulaire(document.getElementById("c"),{type:"commande",articles:()=>P,livraison:()=>3,champs:[{nom:"Date de retrait",type:"date",obligatoire:true}],apres:()=>{P=[]}});go();document.title="x";setTimeout(()=>{P=[{nom:"Tarte",quantite:2,prix:"10,50"}]},600)</script></body></html>'
+    global SITE; vieux = SITE; SITE = '<!doctype html><html><head><title>T</title></head><body><div style="height:700px"></div><div id="c"></div><div style="height:1500px"></div><script>let P=[];const go=()=>window.Imagine.formulaire(document.getElementById("c"),{type:"commande",articles:()=>P,livraison:()=>3,champs:[{nom:"Date de retrait",type:"date",obligatoire:true}],apres:()=>{P=[]}});go();document.title="x";setTimeout(()=>{P=[{nom:"Tarte",quantite:2,prix:"10,50"}]},600)</script></body></html>'
     try:
         p.goto(B + 's/?test'); f = p.frame_locator('#f'); b = f.locator('button[type=submit]'); b.click(); f.get_by_text('panier est vide').wait_for(); p.wait_for_timeout(700); f.locator('[name="Date de retrait"]').fill('2027-03-01'); f.locator('[name=Nom]').fill('Jo'); b.click(); f.get_by_text('un téléphone ou un e-mail, pour').wait_for(); assert not fait(S, 'message'), 'parti sans contact'
         f.locator('[name="E-mail"]').fill('jo@ex.fr'); S.coupe = 1; b.click(); f.locator('[role=alert]:visible').wait_for(); assert not f.get_by_text('Demande envoyée').count(), 'réussite annoncée malgré la coupure'; assert f.locator('[name=Nom]').input_value() == 'Jo', 'saisie perdue'
-        b.click(); f.get_by_text('Demande envoyée').wait_for(); c = [x[2] for x in S.appels if x[1] == 'message'][-1]['champs']; assert c['Total'] == '24 €' and c['Articles'] == '2 × Tarte – 21 €\n1 × Livraison – 3 €' and c['Date de retrait'] == '01/03/2027', c
+        b.click(); f.get_by_text('Demande envoyée').wait_for(); p.wait_for_timeout(300); assert p.frames[1].evaluate("(()=>{const r=document.querySelector('[role=status]').getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight})()"), 'réussite hors de l\'écran'; c = [x[2] for x in S.appels if x[1] == 'message'][-1]['champs']; assert c['Total'] == '24 €' and c['Articles'] == '2 × Tarte – 21 €\n1 × Livraison – 3 €' and c['Date de retrait'] == '01/03/2027', c
     finally: SITE = vieux
 @test('D14 · Écran Messages : supprimer une réservation demande quoi dire au client')
 def _(p, S):
