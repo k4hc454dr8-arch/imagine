@@ -73,13 +73,13 @@ end $do$;
 
 -- 4. Copie de secours de chaque nuit, gardée 7 jours. Remettre n'ajoute que ce qui manque : jamais rien d'écrasé.
 create or replace function public.remettre_lignes(p_table text, p_lignes jsonb) returns integer language plpgsql security definer set search_path to 'public' as $f$
-declare c text; x jsonb; n int := 0; k int;
+declare c text; x jsonb; n int := 0; k int; s text := case when p_table like 'minimalin.%' then 'minimalin' else 'public' end; t text := replace(p_table, 'minimalin.', '');
 begin
-  if p_table not in ('clients','projects','versions_site','messages','echanges','creneaux','vie','employes','photos','dessins','domaines','visiteurs','elements','reactions','groupes','groupe_membres','adresses_anciennes','signalements','journal','usage_ia','consignes') then raise exception 'table refusée'; end if;
-  select string_agg(quote_ident(column_name), ',') into c from information_schema.columns where table_schema = 'public' and table_name = p_table and is_generated = 'NEVER';
+  if p_table not in ('clients','projects','versions_site','messages','echanges','creneaux','vie','employes','photos','dessins','domaines','visiteurs','elements','reactions','groupes','groupe_membres','adresses_anciennes','signalements','journal','usage_ia','consignes','melodie_comptes','melodie_mouvements','melodie_commandes','melodie_taches','melodie_essais','minimalin.familles') then raise exception 'table refusée'; end if;
+  select string_agg(quote_ident(column_name), ',') into c from information_schema.columns where table_schema = s and table_name = t and is_generated = 'NEVER';
   for x in select * from jsonb_array_elements(p_lignes) loop
     begin
-      execute format('insert into public.%I (%s) overriding system value select %s from jsonb_populate_record(null::public.%I, $1) on conflict do nothing', p_table, c, c, p_table) using x;
+      execute format('insert into %I.%I (%s) overriding system value select %s from jsonb_populate_record(null::%I.%I, $1) on conflict do nothing', s, t, c, c, s, t) using x;
       get diagnostics k = row_count; n := n + k;
     exception when foreign_key_violation or exclusion_violation then null; -- son projet ou son compte n'existe plus, ou l'heure a été reprise
     end;
@@ -87,8 +87,15 @@ begin
   return n;
 end $f$;
 
+-- Mini Malin range ses familles à part : lues ici, par paquets, pour la copie de nuit seulement
+create or replace function public.familles_a_copier(p_apres uuid, p_nombre integer) returns jsonb language plpgsql stable security definer set search_path to 'public' as $f$
+declare r jsonb;
+begin
+  select coalesce(jsonb_agg(to_jsonb(x) order by x.id), '[]') into r from (select * from minimalin.familles where p_apres is null or id > p_apres order by id limit p_nombre) x; return r;
+end $f$;
+
 do $do$ declare f text; begin
-  foreach f in array array['prix_ia(text,integer,integer)','ia_epuisee(uuid,numeric)','essais_epuises()','place_code(text,text)','renouvellements()','remettre_lignes(text,jsonb)'] loop
+  foreach f in array array['familles_a_copier(uuid,integer)','prix_ia(text,integer,integer)','ia_epuisee(uuid,numeric)','essais_epuises()','place_code(text,text)','renouvellements()','remettre_lignes(text,jsonb)'] loop
     execute 'revoke all on function public.' || f || ' from public, anon, authenticated'; execute 'grant execute on function public.' || f || ' to service_role';
   end loop; end $do$;
 

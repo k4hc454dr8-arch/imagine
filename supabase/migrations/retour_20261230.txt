@@ -12,6 +12,6 @@ do $do$ declare d text := pg_get_functiondef('public.autorise(uuid,text,uuid,tex
   execute left(d, a - 1) || substr(d, z);
 end $do$;
 update public.reglages set valeur = valeur - array['ia_dollars_mois','ia_dollars_premier_mois','ia_dollars_essais_par_jour','codes_nouveaux_par_jour','codes_par_jour'] where cle = 'limites';
-drop function public.ia_epuisee(uuid,numeric), public.essais_epuises(), public.prix_ia(text,integer,integer), public.place_code(text,text), public.renouvellements(), public.remettre_lignes(text,jsonb);
+drop function public.ia_epuisee(uuid,numeric), public.essais_epuises(), public.prix_ia(text,integer,integer), public.place_code(text,text), public.renouvellements(), public.remettre_lignes(text,jsonb), public.familles_a_copier(uuid,integer);
 alter table public.usage_ia drop column user_id; alter table public.projects drop column paye_depuis; alter table public.domaines drop column renouvelle;
 -- Le dossier privé « sauvegardes » est gardé exprès : il ne gêne rien et contient des copies.

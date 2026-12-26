@@ -397,14 +397,34 @@ test("H2 · Pas de première mise en ligne sans dire qui édite le site", async 
   const v = await projet(u, { mentions: null }); vraiQue((await appel("publier", { action: "publier", id: v.id, token: "t" }, u)).ok, "un site déjà ouvert n'est pas bloqué");
 });
 
+// Mélodie et Mini Malin partagent la vraie base : on les imite ici
+const voisines = async () => {
+  await sql.unsafe(`create schema if not exists minimalin; create table minimalin.familles(id uuid primary key default gen_random_uuid(), code_hash text not null, data jsonb not null, rev bigint default 1);
+    create table melodie_comptes(user_id uuid primary key references auth.users(id) on delete cascade, credits int default 0, stripe_attente text[] default '{}'); create table melodie_mouvements(id bigint generated always as identity primary key, user_id uuid not null references auth.users(id) on delete cascade, delta int);
+    create table melodie_commandes(id uuid primary key default gen_random_uuid(), recette jsonb); create table melodie_taches(id text primary key, type text); create table melodie_essais(cle text primary key); grant all on all tables in schema public to service_role; notify pgrst, 'reload schema'`); await new Promise((r) => setTimeout(r, 1500));
+}, plusDeVoisines = () => sql.unsafe("drop schema minimalin cascade; drop table if exists melodie_comptes, melodie_mouvements, melodie_commandes, melodie_taches, melodie_essais; notify pgrst, 'reload schema'");
 test("G4 · Copie de secours : tout revient après un effacement, rien n'est écrasé", async () => {
-  fichiers.clear(); const u = await personne(), p = await projet(u, { slug: "aaa-aaa" }), q = await projet(u), S = (b: object) => appel("sauvegarde", { jeton: "cle-de-test", ...b }); vraiQue((await appel("sauvegarde", { action: "copier" })).statut === 403, "interdit sans la clé");
+  fichiers.clear(); await voisines(); const u = await personne(), p = await projet(u, { slug: "aaa-aaa" }), q = await projet(u), S = (b: object) => appel("sauvegarde", { jeton: "cle-de-test", ...b }); vraiQue((await appel("sauvegarde", { action: "copier" })).statut === 403, "interdit sans la clé");
   await appel("publier", rdv(p.slug, demain("10:00"))); await appel("publier", commande(q.slug)); await sql`insert into messages(project_id, type, champs, ip_hash) select ${p.id}, 'contact', '{"Nom":"x"}', 'x' from generate_series(1, 450)`; const [m0] = await sql`select id from messages order by id limit 1`; await appel("publier", { action: "repondre_message", message: m0.id, texte: "Bonjour" }, u);
   const compte = async () => (await sql`select (select count(*) from projects) p, (select count(*) from messages) m, (select count(*) from echanges) e, (select count(*) from creneaux) c`)[0], avant = JSON.stringify(await compte());
   const r = await S({ action: "copier" }); vraiQue(r.ok && r.lignes.messages === 452, "copie complète", r); const brut = await new Response(new Blob([fichiers.get(r.nom)! as BlobPart]).stream().pipeThrough(new DecompressionStream("gzip"))).text(); vraiQue(!brut.includes("cle-de-test") && !brut.includes('"secret"'), "aucune clé secrète dedans");
   await sql`delete from projects`; const x = await S({ action: "remettre", nom: r.nom, projet: p.id }); vraiQue(x.remis.projects === 1 && x.remis.messages === 451, "un seul projet peut revenir", x); await S({ action: "remettre", nom: r.nom }); vraiQue(JSON.stringify(await compte()) === avant, "tout est revenu", [avant, await compte()]);
   await sql`update projects set title = 'Changé depuis' where id = ${p.id}`; await S({ action: "remettre", nom: r.nom }); vraiQue((await sql`select title from projects where id = ${p.id}`)[0].title === "Changé depuis" && JSON.stringify(await compte()) === avant, "rien n'est écrasé ni doublé"); vraiQue((await appel("publier", rdv(p.slug, demain("10:00")), undefined, "2.2.2.2")).statut === 409, "l'heure réservée est de nouveau bloquée");
-  for (let i = 1; i <= 9; i++) fichiers.set(`2026-11-0${i}.json.gz`, new Uint8Array()); await S({ action: "copier" }); vraiQue(fichiers.size === 7 && fichiers.has(r.nom), "7 jours gardés", [...fichiers.keys()]);
+  for (let i = 1; i <= 9; i++) fichiers.set(`2026-11-0${i}.json.gz`, new Uint8Array()); await S({ action: "copier" }); vraiQue(fichiers.size === 7 && fichiers.has(r.nom), "7 jours gardés", [...fichiers.keys()]); await plusDeVoisines();
+});
+
+test("G5 · La copie de nuit garde aussi Mélodie et Mini Malin, et ne les remet que si on le demande", async () => {
+  fichiers.clear(); const u = await personne(), S = (b: object) => appel("sauvegarde", { jeton: "cle-de-test", ...b });
+  await voisines();
+  try {
+    await sql`insert into melodie_comptes values (${u}, 60, '{a,b}')`; await sql`insert into melodie_mouvements(user_id, delta) values (${u}, 5), (${u}, -2)`; await sql`insert into melodie_commandes(recette) values ('{"t":"é"}')`; await sql`insert into minimalin.familles(code_hash, data) select 'h' || g, jsonb_build_object('n', g) from generate_series(1, 450) g`;
+    const etat = async () => (await sql`select (select md5(string_agg(x::text, '|' order by x::text)) from minimalin.familles x) f, (select md5(string_agg(x::text, '|' order by x::text)) from melodie_mouvements x) m, (select md5(string_agg(x::text, '|')) from melodie_comptes x) c, (select md5(string_agg(x::text, '|')) from melodie_commandes x) o`)[0], avant = JSON.stringify(await etat());
+    const r = await S({ action: "copier" }); vraiQue(r.ok && r.lignes["minimalin.familles"] === 450 && r.lignes.melodie_mouvements === 2, "tout est copié", r);
+    await sql`delete from minimalin.familles`; await sql`delete from melodie_mouvements`; await sql`delete from melodie_comptes`; await sql`delete from melodie_commandes`;
+    await S({ action: "remettre", nom: r.nom }); vraiQue((await sql`select count(*)::int n from minimalin.familles`)[0].n === 0, "remettre Imagine ne touche pas aux autres");
+    await S({ action: "remettre", nom: r.nom, appli: "minimalin" }); await S({ action: "remettre", nom: r.nom, appli: "melodie" }); vraiQue(JSON.stringify(await etat()) === avant, "tout revient à l'identique", [avant, await etat()]);
+    await sql`drop table melodie_taches`; const k = await S({ action: "copier" }); vraiQue(k.statut === 500 && fichiers.has(r.nom), "une voisine en panne : on prévient", k); const brut = JSON.parse(await new Response(new Blob([fichiers.get(r.nom)! as BlobPart]).stream().pipeThrough(new DecompressionStream("gzip"))).text()); vraiQue(brut["minimalin.familles"].length === 450 && brut.clients.length, "mais le reste est quand même copié");
+  } finally { await plusDeVoisines(); }
 });
 
 Deno.test("Fermeture de la base d'essai", { sanitizeOps: false, sanitizeResources: false }, () => sql.end());
