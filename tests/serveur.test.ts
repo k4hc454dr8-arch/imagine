@@ -52,7 +52,7 @@ test("A6 · Un compte gratuit ne dépense pas l'IA sans fin", async () => {
   const u = await personne(), p = await projet(u, { actif_jusqua: null, publie_html: null }), change = () => appel("creer", { action: "modifier", id: p.id, token: "t", demande: "change le titre" }, u);
   await sql`insert into usage_ia(project_id, modele, entree, sortie) values (${p.id}, 'claude-sonnet-5-6', 100000, 140000)`;
   const r = await change(); vraiQue(r.statut === 402 && r.payer, "au-delà du budget, on invite à payer", r); vraiQue(!faux.iaRecu.length, "l'IA ne doit pas être appelée");
-  await sql`update projects set actif_jusqua = now() + interval '9 days'`; vraiQue((await change()).statut === 200, "un client qui paie n'est pas bloqué");
+  await sql`update projects set actif_jusqua = now() + interval '9 days', paye_depuis = now()`; vraiQue((await change()).statut === 200, "un client qui paie n'est pas bloqué");
 });
 
 test("A7 · Une création refusée reste comptée contre les abus", async () => {
@@ -335,14 +335,25 @@ test("F4 · Une saisie abîmée ne fait jamais tomber le serveur", async () => {
 
 // ─── Erreurs GRAVES (26/12/2026) ───
 const depense = (projet: string, dollars: number, quand = "0 days") => sql`insert into usage_ia(project_id, modele, entree, sortie, created_at) values (${projet}, 'claude-sonnet-5-6', 0, ${Math.round(dollars * 1e5)}, now() - ${quand}::interval)`;
-test("G1 · Un abonné à 5 € ne peut pas coûter des centaines d'euros d'IA", async () => {
-  const u = await personne("jo@test.fr"), p = await projet(u), parle = () => appel("assistant", { action: "discuter", id: p.id, token: "t", fil: [{ de: "moi", t: "salut" }] }, u); faux.ia = () => '{"message":"ok","decision":"repondre","texte":"Bonjour","note":"x"}';
-  await depense(p.id, 4.5); await depense(p.id, 300, "40 days"); vraiQue((await parle()).statut === 200, "un usage normal passe, l'ancien mois ne compte plus"); await depense(p.id, 1); faux.iaRecu = [];
-  const r = await parle(); vraiQue(r.statut === 402 && /30 derniers jours/.test(r.erreur), "au-delà, on s'arrête avec le bon mot", r); vraiQue((await appel("creer", { action: "modifier", id: p.id, token: "t", demande: "change le titre" }, u)).statut === 402, "changer aussi"); vraiQue((await appel("assistant", { action: "corriger", id: p.id, token: "t", erreurs: ["x"] }, u)).statut === 429, "réparer aussi");
+test("G1 · L'IA d'un abonné ne coûte jamais plus que ce que ses 5 € laissent", async () => {
+  const u = await personne("jo@test.fr"), p = await projet(u, { paye_depuis: new Date(Date.now() - 90 * J) }), parle = () => appel("assistant", { action: "discuter", id: p.id, token: "t", fil: [{ de: "moi", t: "salut" }] }, u); faux.ia = () => '{"message":"ok","decision":"repondre","texte":"Bonjour","note":"x"}';
+  await depense(p.id, 1.4); await depense(p.id, 300, "40 days"); vraiQue((await parle()).statut === 200, "sous la limite, l'ancien mois ne compte plus"); await depense(p.id, 0.2); faux.iaRecu = [];
+  const r = await parle(); vraiQue(r.statut === 402 && /30 jours/.test(r.erreur), "au-delà, on s'arrête avec le bon mot", r); vraiQue((await appel("creer", { action: "modifier", id: p.id, token: "t", demande: "change le titre" }, u)).statut === 402, "changer aussi"); vraiQue((await appel("creer", { action: "creer", idee: "Un autre site complet" }, u)).statut === 402, "créer aussi"); vraiQue((await appel("assistant", { action: "corriger", id: p.id, token: "t", erreurs: ["x"] }, u)).statut === 429, "réparer aussi");
   await sql`insert into employes(projet, actif, seul, depuis) values (${p.id}, true, true, now() - interval '1 day')`; vraiQue((await appel("employe", { action: "parler", id: p.id, fil: [{ de: "moi", t: "coucou" }] }, u)).statut === 429, "l'employé aussi");
   await appel("publier", commande(p.slug)); await tour(); const [m] = await sql`select gere_decision from messages`; vraiQue(m.gere_decision === "laisser" && !faux.iaRecu.length, "la commande d'un inconnu est laissée au commerçant, sans payer l'IA", m);
-  vraiQue((await appel("publier", { action: "fiche", id: p.id, valeurs: { prix_pommes: "12" } }, u)).ok, "ses prix restent modifiables"); await projet(u); vraiQue((await parle()).statut === 200, "deux sites payés : deux budgets");
-  await sql`update clients set admin = true where user_id = ${u}`; await depense(p.id, 50); vraiQue((await parle()).statut === 200, "l'administrateur n'est pas limité");
+  vraiQue((await appel("publier", { action: "fiche", id: p.id, valeurs: { prix_pommes: "12" } }, u)).ok, "ses prix restent modifiables"); await projet(u, { paye_depuis: new Date(Date.now() - 90 * J) }); vraiQue((await parle()).statut === 200, "deux sites payés : deux budgets");
+  await sql`insert into usage_ia(user_id, modele, entree, sortie) values (${u}, 'claude-sonnet-5-6', 0, 200000)`; vraiQue((await parle()).statut === 402, "les idées sans projet comptent aussi"); await sql`update clients set admin = true where user_id = ${u}`; vraiQue((await parle()).statut === 200, "l'administrateur n'est pas limité");
+});
+
+test("G1b · Premier mois plus large, et il ne pèse pas sur le deuxième", async () => {
+  const u = await personne(), p = await projet(u, { paye_depuis: new Date(Date.now() - 10 * J) }), parle = async () => (await appel("assistant", { action: "discuter", id: p.id, token: "t", fil: [{ de: "moi", t: "salut" }] }, u)).statut; faux.ia = () => '{"message":"ok"}';
+  await depense(p.id, 1.4, "12 days"); await depense(p.id, 4.5, "5 days"); vraiQue(await parle() === 200, "35 € payés : 5 $ le premier mois, l'essai d'avant ne compte pas"); await depense(p.id, 0.6, "5 days"); vraiQue(await parle() === 402, "puis on s'arrête");
+  await sql`update projects set paye_depuis = now() - interval '31 days'`; vraiQue(await parle() === 200, "au 31e jour, il repart à neuf"); await depense(p.id, 1.6); vraiQue(await parle() === 402, "avec la limite normale");
+});
+
+test("G1c · Les essais gratuits ont un plafond par jour, sans gêner ceux qui paient", async () => {
+  const a = await personne(), b = await personne(), c = await personne(), pa = await projet(a, { actif_jusqua: null }), pc = await projet(c, { paye_depuis: new Date() }), cree = (u: string) => appel("creer", { action: "creer", idee: "Une idée assez longue" }, u); faux.ia = () => HTML();
+  await depense(pa.id, 0.9); vraiQue((await cree(b)).fin, "sous le plafond"); await depense(pa.id, 0.2); const d = await personne(), r = await cree(d); vraiQue(r.statut === 402 && /demain/.test(r.erreur) && !r.payer, "au-delà, demain", r); vraiQue((await cree(c)).fin, "le client qui paie passe"); await depense(pc.id, 3); await sql`delete from usage_ia where project_id = ${pa.id}`; vraiQue((await cree(d)).fin, "ce que dépense un abonné ne ferme pas les essais");
 });
 
 test("G2 · Codes de connexion : personne ne peut vider les e-mails ni bloquer un compte", async () => {

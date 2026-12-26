@@ -1,36 +1,45 @@
 -- Erreurs graves (26/12/2026) : argent, connexion, données. À passer APRÈS 20261228_causes_profondes.sql
 
--- 1. L'IA d'un client payant a un budget par mois : un abonnement à 5 € ne peut plus coûter des centaines d'euros
-create or replace function public.ia_du_mois(p_user uuid) returns numeric language sql stable security definer set search_path to 'public' as $f$
-  select coalesce(sum((u.entree * case when u.modele like '%haiku%' then 0.1 else 2 end + u.sortie * case when u.modele like '%haiku%' then 0.5 else 10 end) / 1e6), 0)
-  from usage_ia u join projects p on p.id = u.project_id where p.owner = p_user and u.created_at > now() - interval '30 days'
+-- 1. L'IA ne peut jamais coûter plus que ce que l'abonnement laisse (calcul du 26/12/2026 : 5 € laissent au pire 1,9 € hors taxes)
+alter table public.usage_ia add column if not exists user_id uuid; -- pour ce qui n'a pas encore de projet : idées, photos
+alter table public.projects add column if not exists paye_depuis timestamptz; -- premier paiement : 35 €, donc un premier mois plus large
+update public.projects set paye_depuis = coalesce(publie_le, now()) where abonnement is not null and paye_depuis is null;
+create or replace function public.prix_ia(p_modele text, p_entree integer, p_sortie integer) returns numeric language sql immutable set search_path to 'public' as $f$
+  -- dollars, prix publics d'Anthropic : Haiku 0,10 / 0,50 (x5 au-delà de 100 000), Sonnet 2 / 10 par million
+  select (coalesce(p_entree,0) * case when p_modele like '%haiku%' then case when p_entree > 100000 then 0.5 else 0.1 end else 2 end + coalesce(p_sortie,0) * case when p_modele like '%haiku%' then case when p_entree > 100000 then 2.5 else 0.5 end else 10 end) / 1e6
 $f$;
 create or replace function public.ia_epuisee(p_user uuid, p_marge numeric default 0) returns boolean language plpgsql stable security definer set search_path to 'public' as $f$
-declare l jsonb; sites int;
+declare l jsonb; sites int; budget numeric; depense numeric; mois numeric; premier numeric;
 begin
   if p_user is null or exists (select 1 from clients where user_id = p_user and admin) then return false; end if;
-  select valeur into l from reglages where cle = 'limites'; select count(*) into sites from projects where owner = p_user and actif_jusqua > now();
-  if sites > 0 then return ia_du_mois(p_user) >= sites * coalesce((l->>'ia_dollars_mois')::numeric, 5); end if;
-  return cout_ia(p_user) >= coalesce((l->>'ia_dollars_essai')::numeric, 1.5) + p_marge;
+  select valeur into l from reglages where cle = 'limites'; mois := coalesce((l->>'ia_dollars_mois')::numeric, 1.5); premier := coalesce((l->>'ia_dollars_premier_mois')::numeric, 5);
+  select count(*), coalesce(sum(case when paye_depuis > now() - interval '30 days' then premier else mois end), 0) into sites, budget from projects where owner = p_user and actif_jusqua > now();
+  if sites = 0 then return cout_ia(p_user) >= coalesce((l->>'ia_dollars_essai')::numeric, 1.5) + p_marge; end if;
+  -- Un site payé compte depuis son paiement, puis sur 30 jours sans le premier mois ; le reste (nouveaux essais, idées) sur 30 jours
+  select coalesce(sum(prix_ia(u.modele, u.entree, u.sortie)), 0) into depense from usage_ia u left join projects p on p.id = u.project_id
+    where (p.owner = p_user or (u.project_id is null and u.user_id = p_user)) and u.created_at > greatest(now() - interval '30 days',
+      case when p.actif_jusqua > now() and p.paye_depuis is not null then case when p.paye_depuis > now() - interval '30 days' then p.paye_depuis else p.paye_depuis + interval '30 days' end else '-infinity'::timestamptz end);
+  return depense >= budget;
 end $f$;
+-- Tous les essais gratuits du jour ensemble : au-delà, ils reprennent le lendemain. Les clients qui paient ne sont pas concernés.
+create or replace function public.essais_epuises() returns boolean language sql stable security definer set search_path to 'public' as $f$
+  select coalesce(sum(prix_ia(u.modele, u.entree, u.sortie)), 0) >= (select coalesce((valeur->>'ia_dollars_essais_par_jour')::numeric, 1) from reglages where cle = 'limites')
+  from usage_ia u left join projects p on p.id = u.project_id
+  where u.created_at > now() - interval '1 day' and coalesce(p.owner, u.user_id) is not null
+    and not exists (select 1 from clients c where c.user_id = coalesce(p.owner, u.user_id) and c.admin) and not exists (select 1 from projects q where q.owner = coalesce(p.owner, u.user_id) and q.actif_jusqua > now())
+$f$;
 do $do$
 declare d text := pg_get_functiondef('public.autorise(uuid,text,uuid,text)'::regprocedure); a text; b text;
 begin
-  a := $x$      select count(*) into n from journal where user_id = p_user and action = p_action and created_at > now() - interval '1 day';
-      if n >= (l->>(case p_action when 'modifier'$x$;
-  b := $x$      if sites > 0 and ia_epuisee(p_user) then return jsonb_build_object('erreur', 'Vous avez beaucoup utilisé l''IA ces 30 derniers jours. Vos textes, vos prix et vos photos restent modifiables sans limite. Pour un gros changement, écrivez-nous dans « Aide ».'); end if;
+  a := $x$    if sites = 0 then
+      select count(*) into n from journal where action in ('creer','creer_rate')$x$;
+  b := $x$    if sites = 0 and essais_epuises() and (p_action not in ('modifier','discuter') or cout_ia(p_user) < coalesce((l->>'ia_dollars_essai')::numeric, 1.5)) then return jsonb_build_object('erreur', 'Beaucoup de monde aujourd''hui : les essais gratuits reprennent demain.' || case when p_project is not null then ' Vos textes et vos prix restent modifiables, et un projet mis en ligne continue tout de suite.' else '' end, 'payer', p_project is not null); end if;
+    if sites > 0 and ia_epuisee(p_user) then return jsonb_build_object('erreur', 'Vous avez utilisé tous vos changements par l''IA de ces 30 jours. Vos textes, vos prix et vos photos restent modifiables sans limite. Pour un gros changement, écrivez-nous dans « Aide ».'); end if;
 $x$ || a;
   if length(d) - length(replace(d, a, '')) <> length(a) then raise exception 'repère 1'; end if; d := replace(d, a, b);
-  a := $x$        if n >= 40 then return jsonb_build_object('erreur', 'Limite du jour atteinte. Réessayez demain.'); end if;
-      end if;
-    elsif p_action in ('baguette'$x$;
-  b := $x$        if n >= 40 or (select count(*) from journal where user_id = p_user and action = 'idee' and created_at > mois) >= 60 * sites then return jsonb_build_object('erreur', 'Limite atteinte pour les nouvelles propositions. Réessayez plus tard.'); end if;
-      end if;
-    elsif p_action in ('baguette'$x$;
-  if length(d) - length(replace(d, a, '')) <> length(a) then raise exception 'repère 2'; end if; d := replace(d, a, b);
   execute d;
 end $do$;
-update public.reglages set valeur = valeur || '{"ia_dollars_mois": 5, "codes_nouveaux_par_jour": 40, "codes_par_jour": 90}'::jsonb, maj = now() where cle = 'limites';
+update public.reglages set valeur = valeur || '{"ia_dollars_mois": 1.5, "ia_dollars_premier_mois": 5, "ia_dollars_essais_par_jour": 1, "codes_nouveaux_par_jour": 40, "codes_par_jour": 90}'::jsonb, maj = now() where cle = 'limites';
 
 -- 2. Codes de connexion : une seule connexion ne peut plus vider les e-mails du jour, ni bloquer le compte de quelqu'un
 create or replace function public.place_code(p_email text, p_ip text) returns text language plpgsql security definer set search_path to 'public' as $f$
@@ -79,7 +88,7 @@ begin
 end $f$;
 
 do $do$ declare f text; begin
-  foreach f in array array['ia_du_mois(uuid)','ia_epuisee(uuid,numeric)','place_code(text,text)','renouvellements()','remettre_lignes(text,jsonb)'] loop
+  foreach f in array array['prix_ia(text,integer,integer)','ia_epuisee(uuid,numeric)','essais_epuises()','place_code(text,text)','renouvellements()','remettre_lignes(text,jsonb)'] loop
     execute 'revoke all on function public.' || f || ' from public, anon, authenticated'; execute 'grant execute on function public.' || f || ' to service_role';
   end loop; end $do$;
 

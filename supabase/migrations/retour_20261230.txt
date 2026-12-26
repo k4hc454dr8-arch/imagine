@@ -1,0 +1,17 @@
+-- RETOUR EN ARRIÈRE de 20261230_graves.sql. À passer seulement si la mise à jour se passe mal, APRÈS avoir remis les anciens programmes.
+-- Aucune commande, aucun projet, aucun message n'est touché.
+select cron.unschedule('sauvegarde') where exists (select 1 from cron.job where jobname = 'sauvegarde');
+do $do$ declare j record; begin
+  select jobid, command into j from cron.job where jobname = 'domaines';
+  perform cron.alter_job(j.jobid, command := replace(j.command, ' or exists (select 1 from public.renouvellements())', ''));
+end $do$;
+do $do$ declare d text := pg_get_functiondef('public.autorise(uuid,text,uuid,text)'::regprocedure); a int; z int; begin
+  a := position('    if sites = 0 and essais_epuises()' in d); z := position($x$    if sites = 0 then
+      select count(*) into n from journal where action in ('creer','creer_rate')$x$ in d);
+  if a = 0 or z < a then raise exception 'autorise : repère introuvable'; end if;
+  execute left(d, a - 1) || substr(d, z);
+end $do$;
+update public.reglages set valeur = valeur - array['ia_dollars_mois','ia_dollars_premier_mois','ia_dollars_essais_par_jour','codes_nouveaux_par_jour','codes_par_jour'] where cle = 'limites';
+drop function public.ia_epuisee(uuid,numeric), public.essais_epuises(), public.prix_ia(text,integer,integer), public.place_code(text,text), public.renouvellements(), public.remettre_lignes(text,jsonb);
+alter table public.usage_ia drop column user_id; alter table public.projects drop column paye_depuis; alter table public.domaines drop column renouvelle;
+-- Le dossier privé « sauvegardes » est gardé exprès : il ne gêne rien et contient des copies.
