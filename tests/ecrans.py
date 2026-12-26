@@ -14,7 +14,7 @@ BON = FORM % 'await window.Imagine.envoyer("commande",{"E-mail":m.value,Articles
 T = []
 def test(nom): return lambda f: T.append((nom, f))
 class Etat:
-    def __init__(s): s.appels, s.cles, s.en_ligne, s.coupe, s.mentions, s.html = [], [], True, 0, None, SITE
+    def __init__(s): s.appels, s.cles, s.en_ligne, s.coupe, s.mentions, s.html, s.sans = [], [], True, 0, None, SITE, False
 def faux(S):
     def route(r):
         q = r.request
@@ -32,6 +32,7 @@ def faux(S):
         if a == 'site': return j({'ailleurs': 'neuf'} if b['slug'] == 'vieux' else {'html': PLEIN if b['slug'] == 'plein' else SITE, 'titre': 'Test', 'vie': {'annonces': [], 'ruptures': []}, 'mentions': {'nom': 'Jo Pâtisserie', 'contact': 'jo@ex.fr'}})
         if a == 'retirer': S.en_ligne = False; return j({'ok': True})
         if a == 'corriger': S.html = BON; return j({'ok': True})
+        if a == 'publier' and S.sans and not S.mentions: return j({'erreur': 'Dites d\'abord qui édite ce site.', 'mentions': True})
         if a == 'publier': S.en_ligne = True; return j({'ok': True, 'slug': 'test', 'publie_le': '2026-12-25T10:00:00Z'})
         if a == 'mentions': S.mentions = b.get('valeurs') or S.mentions; return j({'mentions': S.mentions})
         if a == 'messages' and not b.get('compte'):
@@ -84,7 +85,7 @@ def _(p, S):
     p.evaluate("localStorage.setItem('imagine_visiteur_test','\"jeton\"')"); p.on('dialog', lambda d: d.accept()); p.goto(B + 's/?test'); p.locator('#sig').click(); p.locator('#supc').click(); p.wait_for_timeout(500); assert fait(S, 'supprimer_compte'), 'compte visiteur non supprimé'
 @test('B14 · Mentions légales : le commerçant les remplit, le visiteur les lit')
 def _(p, S):
-    ouvre(p, 'p/' + PID); p.locator('#mentions summary').click(); p.fill('[data-m=nom]', 'Jo'); p.fill('[data-m=contact]', 'jo@ex.fr'); p.locator('#mentions button').click(); p.wait_for_timeout(300); assert S.mentions and S.mentions['nom'] == 'Jo', 'non enregistrées'
+    ouvre(p, 'p/' + PID); p.locator('#mentions summary').click(); p.fill('[data-m=nom]', 'Jo'); p.fill('[data-m=contact]', 'jo@ex.fr'); p.locator('#mentions button.pill').click(); p.wait_for_timeout(300); assert S.mentions and S.mentions['nom'] == 'Jo', 'non enregistrées'
     p.goto(B + 's/?test'); p.locator('#sig').click(); p.get_by_text('Jo Pâtisserie').wait_for()
 
 @test('C1 · Fausse commande avant la mise en ligne : perdue = on répare, arrivée = on publie')
@@ -127,6 +128,27 @@ def _(p, S):
 @test('D14 · Écran Messages : supprimer une réservation demande quoi dire au client')
 def _(p, S):
     ouvre(p, 'messages'); c = p.locator('.msg').nth(1); c.locator('[data-sup]').click(); p.locator('[data-m=annuler]').click(); p.wait_for_timeout(300); assert any(x[1] == 'supprimer_message' and x[2].get('motif') == 'annuler' for x in S.appels), 'le choix ne part pas'
+
+@test('H3 · Commande d\'essai : étapes, panier vide et jour fermé, jusqu\'au bout ; sinon on le dit')
+def _(p, S):
+    F = lambda c, j: '<!doctype html><html><head><title>x</title></head><body>' + c + '<script>' + j + '</script></body></html>'
+    ETAPES = F('<div id="z"></div>', """let e=1,s,h;const d=()=>{z.innerHTML=e==1?'<button>Accueil</button><button data-s>Coupe femme · 45 €</button>':e==2?'<button>Retour</button><button data-h>14:30</button>':'<button>Retour</button><form id="f"><input id="n" placeholder="Nom"><input id="t" type="tel"><button>Confirmer le rendez-vous</button></form><p id="o"></p>'};d();
+      document.onclick=x=>{const b=x.target;if('s' in b.dataset){e=2;d()}else if('h' in b.dataset){e=3;d()}else if(/Retour|Accueil/.test(b.textContent)){e=1;d()}};document.onsubmit=async x=>{x.preventDefault();if(!n.value||!t.value)return;await window.Imagine.envoyer('reservation',{Nom:n.value,'Téléphone':t.value});o.textContent='Demande envoyée'}""")
+    PANIER = F('<button id="c">Commander</button><button id="a">Ajouter au panier</button><p id="o"></p><form id="f" hidden><input id="t" type="tel"><button>Confirmer la commande</button></form>', "let P=0;a.onclick=()=>{P++};c.onclick=()=>{if(!P)o.textContent='Votre panier est vide';else f.hidden=false};f.onsubmit=async x=>{x.preventDefault();await window.Imagine.envoyer('commande',{'Téléphone':t.value,Articles:'1 × Tarte'});o.textContent='ok'}")
+    FERME = F('<form id="f"><input type="date" id="j"><label><input type="radio" name="m" value="matin" style="display:none">Matin</label><input id="t" type="tel"><button>Envoyer ma demande</button></form><p id="o"></p>', "f.onsubmit=async x=>{x.preventDefault();const k=new Date(j.value+'T12:00').getDay();if([%s].includes(k)||!document.querySelector('[name=m]:checked')){o.textContent='Choisissez un autre jour';return}await window.Imagine.envoyer('reservation',{'Téléphone':t.value,Date:j.value});o.textContent='ok'}")
+    r = essaie(p, ETAPES); assert r['arrives'] and not r['perdus'], ('étapes', r)
+    r = essaie(p, PANIER); assert r['arrives'] and not r['perdus'], ('panier vide', r)
+    import datetime; j4 = (datetime.date.today() + datetime.timedelta(days=4)).isoweekday() % 7; r = essaie(p, FERME % j4); assert r['arrives'], ('jour fermé', r)
+    IMPOSSIBLE = FERME % '0,1,2,3,4,5,6'; r = p.evaluate("h=>controler(h).then(s=>({a:s.arrives,p:s.perdus,r:s.reste}))", IMPOSSIBLE); assert r == {'a': [], 'p': [], 'r': True}, ('doit dire que ce n\'est pas fini', r)
+    S.html = IMPOSSIBLE; S.en_ligne = False; p.set_default_timeout(25000); ouvre(p, 'p/' + PID); p.locator('#valider').click(); p.get_by_text('Une vérification à faire vous-même').wait_for(); assert not fait(S, 'publier'), 'parti sans prévenir'; p.get_by_text('C\'est essayé, mettre en ligne').click(); p.get_by_text('Votre site est en ligne').first.wait_for()
+@test('H2 · Mise en ligne : on demande qui édite le site, puis on continue tout seul')
+def _(p, S):
+    S.html = BON; S.en_ligne = False; S.sans = True; p.set_default_timeout(20000); ouvre(p, 'p/' + PID); p.locator('#valider').click(); p.locator('#mentions details[open]').wait_for(); assert not S.en_ligne
+    p.fill('[data-m=nom]', 'Jo EI'); p.fill('[data-m=adresse]', '1 rue A, Lyon'); p.fill('[data-m=contact]', 'jo@ex.fr'); p.locator('#mentions button.pill').click(); p.get_by_text('Votre site est en ligne').first.wait_for(); assert S.mentions['nom'] == 'Jo EI'
+    S.__init__(); S.html = BON; S.en_ligne = False; S.sans = True; ouvre(p, 'p/' + PID); p.locator('#valider').click(); p.get_by_text('Mon site est personnel').click(); p.get_by_text('Votre site est en ligne').first.wait_for(); assert S.mentions == {'particulier': True}, S.mentions
+@test('H4 · Le bouton de mise à jour est bien écrit')
+def _(p, S):
+    p.route('**/creer*', lambda r: r.fallback()); connecte(p); src = open(os.path.join(RACINE, 'index.html'), encoding='utf8').read(); assert "mon ${mot}</button>'" not in src, 'le client lit « ${mot} »'
 
 rates = 0
 with sync_playwright() as pw:

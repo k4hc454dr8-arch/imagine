@@ -246,7 +246,7 @@ Deno.serve(async (req) => {
           // Le premier envoi a pu passer pendant qu'on attendait : c'est peut-être sa propre réservation
           const { data: l } = await db.from("messages").select("suivi,champs").eq("project_id", p.id).eq("ip_hash", h).eq("type", type).is("supprime_le", null).gte("created_at", new Date(Date.now() - 600000).toISOString()).limit(20), mien = cle && l?.find((x) => JSON.stringify(x.champs) === JSON.stringify(champs));
           if (mien) return json({ ok: true, suivi: mien.suivi });
-          return json({ erreur: "Ce créneau vient d'être réservé par quelqu'un d'autre. Choisissez-en un autre.", pris: true }, 409);
+          return json({ erreur: r.avec ? "Ce créneau vient d'être réservé par quelqu'un d'autre. Choisissez-en un autre." : "Ce créneau n'est plus libre sans préférence. Choisissez avec qui, si le site le propose, ou une autre heure.", pris: true }, 409);
         }
         if (cle || douteux) await db.from("messages").update({ ...(cle ? { cle } : {}), douteux }).eq("suivi", data);
         suivi = data;
@@ -512,8 +512,9 @@ Deno.serve(async (req) => {
       const { data: p } = await db.from("projects").select("mentions").eq("id", b.id).eq("owner", user.id).maybeSingle();
       if (!p) return json({ erreur: "Projet introuvable." }, 404);
       if (!b.valeurs) return json({ mentions: p.mentions });
+      if (b.valeurs.particulier === true) { const m = { particulier: true }; await db.from("projects").update({ mentions: m }).eq("id", b.id).throwOnError(); return json({ mentions: m }); }
       const v = (k: string) => String(b.valeurs?.[k] ?? "").replace(/[<>\p{Cc}]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 200), m = { nom: v("nom"), adresse: v("adresse"), contact: v("contact"), siret: v("siret").replace(/\s/g, "") };
-      if (!m.nom || !m.contact) return json({ erreur: "Indiquez au moins votre nom et un moyen de vous joindre." }, 400);
+      if (!m.nom || !m.adresse || !m.contact) return json({ erreur: "Indiquez votre nom, votre adresse et un moyen de vous joindre." }, 400);
       if (m.siret && !/^\d{14}$/.test(m.siret)) return json({ erreur: "Le SIRET doit avoir 14 chiffres." }, 400);
       await db.from("projects").update({ mentions: m }).eq("id", b.id).throwOnError();
       return json({ mentions: m });
@@ -521,7 +522,7 @@ Deno.serve(async (req) => {
 
     if (b.action === "publier" || b.action === "retirer") {
       if (!UUID.test(b.id)) return json({ erreur: "Projet introuvable." }, 404);
-      const { data: p } = await db.from("projects").select("id,edit_token,html,title,status,slug,suspendu,owner,travail,actif_jusqua,fuseau,sans_envoi,sans_envoi_motif,updated_at").eq("id", b.id).maybeSingle();
+      const { data: p } = await db.from("projects").select("id,edit_token,html,title,status,slug,suspendu,owner,travail,actif_jusqua,fuseau,sans_envoi,sans_envoi_motif,updated_at,publie_html,mentions").eq("id", b.id).maybeSingle();
       if (!p || p.edit_token !== b.token) return json({ erreur: "Projet introuvable." }, 404);
       if (b.action === "retirer") {
         if (p.owner && p.owner !== user?.id) return json({ erreur: "Reconnectez-vous.", connexion: true }, 401);
@@ -540,6 +541,8 @@ Deno.serve(async (req) => {
       if (b.vu && Date.parse(b.vu) !== Date.parse(p.updated_at)) return json({ erreur: "Votre site a changé pendant la vérification. Touchez de nouveau le bouton.", change: true }, 409);
       if (b.sans_envoi === true && user.id === p.owner) { const motif = envoisManquants(p.html) ?? ""; await db.from("projects").update({ sans_envoi: true, sans_envoi_motif: motif }).eq("id", p.id).throwOnError(); }
       else { const m = refus(p); if (m) return json({ erreur: m, reparer: true }, 409); }
+      // Un site professionnel doit dire qui l'édite : demandé avant la première mise en ligne, jamais à un site déjà ouvert
+      if (!p.publie_html && !p.mentions) return json({ erreur: "Dites d'abord qui édite ce site, dans « Vos mentions légales ».", mentions: true }, 409);
       const verifie = await empreinte(p.html);
       // L'heure du commerce est celle du téléphone du propriétaire, notée une seule fois
       if (!p.fuseau && b.fuseau) await db.from("projects").update({ fuseau: zone(b.fuseau) }).eq("id", p.id);

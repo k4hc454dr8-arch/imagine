@@ -34,7 +34,7 @@ async function partie(graine: number) {
 
   const regles = async () => {
     const vide = async (dit: string, l: Promise<readonly unknown[]> | PromiseLike<readonly unknown[]>) => { const r = await l; vraiQue(!r.length, "RÈGLE CASSÉE : " + dit, r[0]); };
-    await vide("jamais deux clients à la même heure avec la même personne", sql`select a.message_id, b.message_id autre from creneaux a join creneaux b on a.projet = b.projet and a.avec = b.avec and a.id < b.id and tsrange(a.debut, a.fin) && tsrange(b.debut, b.fin) join messages x on x.id = a.message_id join messages y on y.id = b.message_id where x.etat <> 'annulee' and y.etat <> 'annulee'`);
+    await vide("jamais deux clients à la même heure avec la même personne", sql`select a.message_id, b.message_id autre from creneaux a join creneaux b on a.projet = b.projet and (a.avec = b.avec or a.avec = '' or b.avec = '') and a.id < b.id and tsrange(a.debut, a.fin) && tsrange(b.debut, b.fin) join messages x on x.id = a.message_id join messages y on y.id = b.message_id where x.etat <> 'annulee' and y.etat <> 'annulee'`);
     await vide("annulé n'est jamais confirmé", sql`select id from messages where annule_le is not null and (confirme_le is not null or etape is not null)`);
     await vide("annulé rend l'heure, et seulement annulé", sql`select m.id, m.etat, c.libre from messages m join creneaux c on c.message_id = m.id where c.libre <> (m.etat = 'annulee')`);
     await vide("un rendez-vous à venir n'est jamais jeté sans être annulé ou terminé", sql`select m.id, m.etat from messages m join creneaux c on c.message_id = m.id where m.supprime_le is not null and m.etat not in ('annulee', 'terminee')`);

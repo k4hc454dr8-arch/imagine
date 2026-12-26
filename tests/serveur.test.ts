@@ -166,7 +166,7 @@ test("B13 · On peut supprimer un seul projet, et tout ce qui va avec", async ()
 
 test("B14 · Les mentions légales du commerçant arrivent sur son site", async () => {
   const u = await personne(), p = await projet(u), v = { nom: "Jo Pâtisserie", contact: "jo@test.fr" };
-  vraiQue((await appel("publier", { action: "mentions", id: p.id, valeurs: { nom: "x" } }, u)).statut === 400, "un contact est obligatoire"); await appel("publier", { action: "mentions", id: p.id, valeurs: v }, u);
+  vraiQue((await appel("publier", { action: "mentions", id: p.id, valeurs: { nom: "x" } }, u)).statut === 400, "un contact est obligatoire"); await appel("publier", { action: "mentions", id: p.id, valeurs: { adresse: "1 rue A", ...v } }, u);
   vraiQue((await appel("publier", { action: "site", slug: p.slug })).mentions?.nom === "Jo Pâtisserie", "le visiteur doit les recevoir");
 });
 
@@ -378,6 +378,23 @@ test("G3 · Nom en .fr : renouvelé si le client paie, arrêté sinon, et jamais
     casse = true; await sql`update projects set actif_jusqua = now() - interval '1 day' where id = ${b.id}`; await avance(); await avance(); vraiQue(faux.mails.filter((m) => m.to[0] === "patron@test.fr" && /à la main/.test(m.text)).length === 1, "si OVH refuse, l'administration est prévenue, une fois", faux.mails.map((m) => m.subject));
     const [j] = await sql`select command from cron.job where jobname = 'domaines'`; await sql`update domaines set maj = now() - interval '7 hours'`; await sql.unsafe(j.command); vraiQue((await sql`select 1 from net.appels`).length === 1, "la tâche automatique se réveille");
   } finally { globalThis.fetch = vieux; }
+});
+
+test("H1 · Jamais deux rendez-vous à la même heure, même « sans préférence »", async () => {
+  const p = await projet(await personne()), h = (t: string, avec: string, plus = {}) => appel("publier", rdv(p.slug, demain(t), { champs: { Nom: t + avec, "E-mail": "k@test.fr" }, creneau: { avec, debut: demain(t), duree: 60 }, ...plus }));
+  vraiQue((await h("10:00", "lea")).ok, "Léa à 10 h"); const r = await h("10:30", ""); vraiQue(r.statut === 409 && /avec qui/.test(r.erreur), "sans préférence, à cheval sur Léa : on demande de choisir", r);
+  const s = await h("14:00", ""); vraiQue(s.ok, "sans préférence, heure libre"); vraiQue((await h("14:30", "lea")).statut === 409, "Léa ne peut plus être prise en même temps"); vraiQue((await h("11:00", "")).ok, "juste après, c'est libre");
+  const l = await Promise.all([h("16:00", "lea"), h("16:00", ""), h("16:30", "lea"), h("16:15", "")]); vraiQue(l.filter((x) => x.ok).length === 1, "quatre en même temps : un seul passe", l.map((x) => x.statut));
+  // Annulé puis repris : l'heure a pu être donnée entre-temps
+  const [m] = await sql`select message_id id from creneaux where avec = '' and debut = ${demain("14:00")}::text::timestamp`; await sql`update messages set annule_le = now(), annule_par = 'patron' where id = ${m.id}`; vraiQue((await h("14:00", "lea")).ok, "l'heure annulée est rendue");
+  const [k] = await sql`select reprendre_creneau(${m.id}) ok`; vraiQue(k.ok === false, "on ne reprend pas une heure déjà donnée"); const [n] = await sql`select count(*)::int n from creneaux a join creneaux b on a.id < b.id and a.projet = b.projet and not a.libre and not b.libre and tsrange(a.debut, a.fin) && tsrange(b.debut, b.fin)`; vraiQue(n.n === 0, "aucun chevauchement en base", n);
+});
+
+test("H2 · Pas de première mise en ligne sans dire qui édite le site", async () => {
+  const u = await personne(), p = await projet(u, { publie_html: null, publie_le: null, mentions: null }), va = () => appel("publier", { action: "publier", id: p.id, token: "t" }, u), dit = (valeurs: object) => appel("publier", { action: "mentions", id: p.id, valeurs }, u);
+  const r = await va(); vraiQue(r.statut === 409 && r.mentions, "on le demande", r); vraiQue((await dit({ nom: "Jo", contact: "jo@ex.fr" })).statut === 400, "l'adresse est obligatoire"); vraiQue((await dit({ nom: "Jo", adresse: "1 rue A", contact: "jo@ex.fr" })).ok !== false && (await va()).ok, "puis ça passe");
+  const q = await projet(u, { publie_html: null, publie_le: null, mentions: null }); await appel("publier", { action: "mentions", id: q.id, valeurs: { particulier: true } }, u); vraiQue((await appel("publier", { action: "publier", id: q.id, token: "t" }, u)).ok, "un site personnel passe");
+  const v = await projet(u, { mentions: null }); vraiQue((await appel("publier", { action: "publier", id: v.id, token: "t" }, u)).ok, "un site déjà ouvert n'est pas bloqué");
 });
 
 test("G4 · Copie de secours : tout revient après un effacement, rien n'est écrasé", async () => {

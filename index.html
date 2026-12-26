@@ -194,8 +194,8 @@ nav.bar button[aria-current=page] svg{filter:drop-shadow(0 3px 3px var(--ombre))
   <button type="button" data-go="messages"><span class="ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg><span class="bulle hidden" id="bulle"></span></span>Messages</button>
   <button type="button" data-go="compte"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/></svg>Compte</button>
 </nav>
-<script src="cadre.js?v=14"></script>
-<script src="outils.js?v=14"></script>
+<script src="cadre.js?v=15"></script>
+<script src="outils.js?v=15"></script>
 <script src="styles.js?v=1"></script>
 <script src="legal.js?v=3"></script>
 <script>
@@ -350,7 +350,7 @@ async function synchro() {
 
 const entete = async () => { const j = await jeton(); return { "content-type": "application/json", ...(j ? { authorization: "Bearer " + j } : {}) }; };
 // Erreur venue du serveur, avec ce qu'il faut faire : se connecter ou payer
-function souci(d) { if (d.connexion) store.set("imagine_session", null); const e = new Error(d.erreur); e.final = true; e.connexion = d.connexion; e.payer = d.payer; e.reparer = d.reparer; e.champ = d.champ; return e; }
+function souci(d) { if (d.connexion) store.set("imagine_session", null); const e = new Error(d.erreur); e.final = true; e.connexion = d.connexion; e.payer = d.payer; e.mentions = d.mentions; e.reparer = d.reparer; e.champ = d.champ; return e; }
 const connecte = () => !!store.get("imagine_session", null);
 const euros = (c) => (c / 100).toLocaleString("fr-FR", { minimumFractionDigits: c % 100 ? 2 : 0 }) + " €";
 const TARIF = { mise_en_ligne: 3500, mois: 500, jours_inclus: 30 };
@@ -1229,7 +1229,7 @@ function blocEnLigne(p, moi, info) {
   const agir = async (b, attente, corps, fini, surPayer) => {
     b.disabled = true; const avant = b.textContent; b.textContent = attente; dit("");
     try { fini(await publier({ id: p.id, token: moi.token, ...corps })); }
-    catch (e) { if (e.connexion) return ecranConnexion("p/" + p.id); b.disabled = false; b.textContent = avant; if (e.payer && surPayer) return surPayer(b); dit(e instanceof TypeError ? "Connexion impossible, réessayez." : e.message); }
+    catch (e) { if (e.connexion) return ecranConnexion("p/" + p.id); b.disabled = false; b.textContent = avant; if (e.payer && surPayer) return surPayer(b); if (e.mentions) { blocMentions(p, () => b.isConnected && agir(b, attente, corps, fini, surPayer)); return; } dit(e instanceof TypeError ? "Connexion impossible, réessayez." : e.message); }
   };
   /* Fausse commande avant la mise en ligne : si elle n'arrive pas, on répare au lieu de vendre un site qui perd des clients */
   const essaie = async (b, suite) => {
@@ -1237,8 +1237,16 @@ function blocEnLigne(p, moi, info) {
     const a = await voir(p.id).catch(() => null); if (a?.html) { p.html = a.html; p.updated_at = a.updated_at; }
     const [s, dr] = await Promise.all([controler(p.html || "").catch(() => null), publier({ action: "droits", id: p.id }).catch(() => ({}))]); if (!b.isConnected) return; b.disabled = false; b.textContent = mot0;
     if (s?.perdus.length && !dr.sans_envoi) return repare(b, s.perdus, suite);
+    if (s?.reste && !dr.sans_envoi) return pasFini(b, suite);
     if (s?.arrives.length) toast("✓ Demande d'essai : elle vous arrive bien.");
     suite(false);
+  };
+  // Ni arrivée, ni perdue : on le dit, au lieu de laisser croire que tout est vérifié
+  const pasFini = (b, suite) => {
+    const c = document.createElement("div"); c.id = "repare"; c.className = "card"; c.setAttribute("role", "alert");
+    c.innerHTML = `<b>Une vérification à faire vous-même</b><p style="margin:6px 0;font-size:15px;line-height:1.45">Je n'ai pas réussi à passer une demande d'essai jusqu'au bout. Passez-en une dans l'aperçu, comme un client. Si tout va bien, un message dit que l'envoi arrivera dans « Messages ».</p><button type="button" class="go" data-r="oui">C'est essayé, mettre en ligne</button><button type="button" class="link" data-r="voir">Aller à l'aperçu</button>`;
+    b.before(c); c.scrollIntoView({ block: "center", behavior: "smooth" });
+    c.onclick = (e) => { const x = e.target.closest("[data-r]"); if (!x) return; if (x.dataset.r === "voir") return $("#pv")?.scrollIntoView({ block: "center", behavior: "smooth" }); c.remove(); suite(false); };
   };
   const repare = (b, perdus, suite) => {
     $("#repare")?.remove(); const c = document.createElement("div"); c.id = "repare"; c.className = "card"; c.setAttribute("role", "alert");
@@ -1287,7 +1295,7 @@ function blocEnLigne(p, moi, info) {
     <p class="ok" role="status">✓ ${esc(info || (retard ? "En ligne, mais vos derniers changements n'y sont pas encore." : `Votre ${mot} est en ligne.`))}</p>
     <a class="url" href="${esc(url)}#retour"${enAppli ? "" : ' target="_blank" rel="noopener"'}>${esc(url.replace("https://", ""))}</a>
     <p class="err hidden" id="lmsg" role="alert"></p>
-    ${retard ? '<button class="go" id="maj" type="button">Mettre à jour mon ${mot}</button>' : ""}
+    ${retard ? `<button class="go" id="maj" type="button">Mettre à jour mon ${mot}</button>` : ""}
     <button class="${retard ? "pill mid" : "go"}" id="partage" type="button">Partager le lien</button>
     <div id="domaine"></div>
     <div id="modere"></div>
@@ -1319,18 +1327,21 @@ function blocEnLigne(p, moi, info) {
 }
 
 /* Qui édite le site : la loi demande de l'afficher aux visiteurs */
-async function blocMentions(p) {
+async function blocMentions(p, suite) {
   const z = $("#mentions"); if (!z || !connecte()) return;
   let m; try { m = (await publier({ action: "mentions", id: p.id })).mentions; } catch { return; }
   if (!z.isConnected) return;
-  const C = [["nom", "Votre nom ou celui de l'entreprise"], ["adresse", "Adresse"], ["contact", "Téléphone ou e-mail"], ["siret", "SIRET, si vous en avez un"]];
-  z.innerHTML = `<details class="card fic"><summary><b>${m ? "✓ Mentions légales remplies" : "⚠️ Vos mentions légales"}</b></summary><p class="lab" style="margin:8px 0">Un site professionnel doit dire qui l'édite. Ce que vous écrivez ici est public : vos visiteurs le voient en touchant « Infos ».</p>${C.map(([k, t]) => `<label>${t}<input class="champ" data-m="${k}" maxlength="200" value="${esc(m?.[k] || "")}"></label>`).join("")}<p class="err hidden" role="alert"></p><button type="button" class="pill mid">Enregistrer</button></details>`;
+  const C = [["nom", "Votre nom ou celui de l'entreprise"], ["adresse", "Adresse"], ["contact", "Téléphone et e-mail"], ["siret", "SIRET, si vous en avez un"]];
+  z.innerHTML = `<details class="card fic"${suite ? " open" : ""}><summary><b>${m ? "✓ Mentions légales remplies" : "⚠️ Vos mentions légales"}</b></summary><p class="lab" style="margin:8px 0">Un site professionnel doit dire qui l'édite. Ce que vous écrivez ici est public : vos visiteurs le voient en touchant « Infos ».${m?.particulier ? " <b>Vous avez dit que ce site est personnel.</b>" : ""}</p>${C.map(([k, t]) => `<label>${t}<input class="champ" data-m="${k}" maxlength="200" value="${esc(m?.[k] || "")}"></label>`).join("")}<p class="err hidden" role="alert"></p><button type="button" class="pill mid">Enregistrer</button>${m ? "" : '<button type="button" class="link" data-perso>Mon site est personnel, je ne vends rien</button>'}</details>`;
   const b = z.querySelector("button"), er = z.querySelector(".err");
-  b.onclick = async () => {
+  if (suite) { z.scrollIntoView({ block: "center", behavior: "smooth" }); z.querySelector("input").focus({ preventScroll: true }); }
+  const garde = async (valeurs) => {
     b.disabled = true; er.classList.add("hidden");
-    try { await publier({ action: "mentions", id: p.id, valeurs: Object.fromEntries([...z.querySelectorAll("[data-m]")].map((x) => [x.dataset.m, x.value])) }); toast("C'est enregistré, et visible sur votre site."); blocMentions(p); }
+    try { await publier({ action: "mentions", id: p.id, valeurs }); toast(suite ? "C'est enregistré. Je continue la mise en ligne." : "C'est enregistré, et visible sur votre site."); blocMentions(p); if (suite) suite(); }
     catch (x) { b.disabled = false; er.textContent = x.final ? x.message : "Connexion impossible, réessayez."; er.classList.remove("hidden"); }
   };
+  b.onclick = () => garde(Object.fromEntries([...z.querySelectorAll("[data-m]")].map((x) => [x.dataset.m, x.value])));
+  if (z.querySelector("[data-perso]")) z.querySelector("[data-perso]").onclick = () => garde({ particulier: true });
 }
 /* Effacer un projet pour de bon */
 function supprimerProjet(p) {

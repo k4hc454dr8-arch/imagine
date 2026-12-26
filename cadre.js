@@ -285,17 +285,18 @@
       const dit = (t) => parent.postMessage({ imagine: "souci", t }, "*");
       /* Fausse commande : remplit chaque formulaire qui demande un téléphone ou un e-mail, l'envoie, et regarde si quelque chose part vraiment.
          « Merci, c'est envoyé » alors que rien n'est parti = commande perdue. */
-      const arrives = [], perdus = [], essayes = new Set(), voit = (x) => x.offsetParent !== null;
+      const arrives = [], perdus = [], sortes = new Set(), passes = new Set(), essayes = new Set(), voit = (x) => x.offsetParent !== null; let insiste = false, essaisDates = 0; // insiste : 2e passage, on coche aussi ce qui n'est pas marqué obligatoire
       const remplit = (x) => {
-        if (x.disabled || x.readOnly || !voit(x)) return;
+        const coche = x.type === "checkbox" || x.type === "radio"; if (x.disabled || x.readOnly || !voit(x) && !(coche && [...(x.labels || [])].some(voit))) return; // une case est souvent cachée derrière son joli bouton
         const nom = ((x.labels && x.labels[0] && x.labels[0].textContent) || "") + " " + (x.placeholder || "") + " " + x.name + " " + x.id, plus = (j) => new Date(Date.now() + j * 864e5).toISOString().slice(0, 10);
-        if (x.type === "checkbox") { if (x.required && !x.checked) x.click(); return; }
+        if (x.type === "checkbox") { const g = insiste && x.name ? [...document.getElementsByName(x.name)] : []; if (x.required && !x.checked || g.length > 1 && !g.some((y) => y.checked)) x.click(); return; }
         if (x.type === "radio") { const g = [...(x.form || document).querySelectorAll("input[type=radio]")].filter((y) => y.name === x.name); if (!g.some((y) => y.checked)) x.click(); return; }
-        if (/^(submit|button|reset|image|file|hidden|password|search)$/.test(x.type) || x.tagName === "BUTTON" || x.value && x.type !== "text") return;
+        if (/^(submit|button|reset|image|file|hidden|password|search)$/.test(x.type) || x.tagName === "BUTTON" || x.value && x.type !== "text" && !(insiste && x.type === "date" && essaisDates > 1)) return;
         if (x.tagName === "SELECT") { const o = [...x.options].find((y) => y.value && !y.disabled); if (o) x.value = o.value; }
-        else if (!x.value) {
-          let v = x.type === "email" || /mail/i.test(nom) ? "essai@imagine.test" : x.type === "tel" || /t[ée]l|portable|mobile/i.test(nom) ? "0612345678" : x.type === "date" ? plus(4) : x.type === "time" ? "10:30" : x.type === "datetime-local" ? plus(4) + "T10:30" : x.type === "number" ? String(x.min || 1) : /postal|\bcp\b/i.test(nom) ? "69002" : /ville/i.test(nom) ? "Lyon" : /adresse|rue/i.test(nom) ? "1 rue de l'Essai" : /nom/i.test(nom) ? "Essai Imagine" : "Essai automatique";
-          if (x.type === "date" && x.min && v < x.min) v = x.min;
+        else if (!x.value || insiste && x.type === "date") {
+          const rang = [...document.querySelectorAll("input[type=date]")].indexOf(x); // jours tous différents, et d'autres jours si le premier choix est un jour fermé
+          let v = x.type === "email" || /mail/i.test(nom) ? "essai@imagine.test" : x.type === "tel" || /t[ée]l|portable|mobile/i.test(nom) ? "0612345678" : x.type === "date" ? plus(4 + Math.max(0, rang) + (insiste ? essaisDates : 0)) : x.type === "time" ? "10:30" : x.type === "datetime-local" ? plus(4) + "T10:30" : x.type === "number" ? String(x.min || 1) : /postal|\bcp\b/i.test(nom) ? "69002" : /ville/i.test(nom) ? "Lyon" : /adresse|rue/i.test(nom) ? "1 rue de l'Essai" : /nom/i.test(nom) ? "Essai Imagine" : "Essai automatique";
+          if (x.type === "date" && x.min && v < x.min) v = new Date(Date.parse(x.min) + Math.max(0, rang) * 864e5).toISOString().slice(0, 10);
           if (x.maxLength > 0) v = v.slice(0, x.maxLength); x.value = v;
         }
         x.dispatchEvent(new Event("input", { bubbles: true })); x.dispatchEvent(new Event("change", { bubbles: true }));
@@ -305,7 +306,7 @@
       const annonce = (l) => l.some((t) => DIT.test(t) && !PASDIT.test(t));
       const perdu = (t) => { if (!perdus.includes(t)) perdus.push(t); };
       const juge = (titre) => { // ce qui vient de partir est-il utilisable par le commerçant ?
-        for (const x of recus.splice(0)) {
+        for (const x of recus.splice(0)) { sortes.add(x.type);
           const k = Object.keys(x.champs).join(" ; "), v = Object.values(x.champs).map(String); if (x.libere) continue;
           if (x.type === "commande" && !/article|produit|panier|commande|prestation|choix|menu|d[ée]tail|g[âa]teau|plat/i.test(k)) perdu("Avec « " + titre + " », la commande vous arrive sans les articles.");
           if (/^(commande|reservation|devis)$/.test(x.type) && !v.some((t) => /@/.test(t) || t.replace(/\D/g, "").length >= 8)) perdu("Avec « " + titre + " », la demande vous arrive sans téléphone ni e-mail.");
@@ -313,7 +314,7 @@
       };
       const formulaires = async () => {
         for (const f of [...document.forms]) {
-          const cle = f.id || f.outerHTML.slice(0, 200); if (essayes.has(cle) || essayes.size > 8 || !voit(f) || f.getAttribute("role") === "search" || ![...f.elements].some((x) => /^(tel|email)$/.test(x.type) && voit(x))) continue;
+          const cle = f.id || f.outerHTML.slice(0, 200); if (essayes.has(cle) || passes.has(cle) || essayes.size > 8 || !voit(f) || f.getAttribute("role") === "search" || ![...f.elements].some((x) => /^(tel|email)$/.test(x.type) && voit(x))) continue;
           essayes.add(cle); const b = f.querySelector("button[type=submit],button:not([type]),input[type=submit]"), titre = ((b && (b.textContent || b.value)) || "Envoyer").replace(/\s+/g, " ").trim().slice(0, 50); touche = " en envoyant le formulaire « " + titre + " »";
           if (f.dataset.imagine) { arrives.push(titre); continue; } // le bloc d'Imagine envoie toujours, ou dit pourquoi il ne peut pas
           for (const x of [...f.elements]) try { remplit(x); } catch (e) {}
@@ -324,7 +325,7 @@
             // La réponse met un instant à revenir pendant l'essai : un « merci » déjà affiché ment si l'envoi échoue
             const direct = recus.length > 0; await attends(250);
             if (direct && annonce(neufs(avant))) perdu("Le bouton « " + titre + " » dit merci au client avant de savoir si l'envoi a marché.");
-            await attends(700); juge(titre); arrives.push(titre); continue;
+            await attends(700); juge(titre); arrives.push(titre); passes.add(cle); continue;
           }
           const l = neufs(avant);
           if (annonce(l) && (VEUT.test(titre) || /envoy|transmis|commande|r[ée]serv/i.test(l.join(" ")))) { perdu(titre); dit("Le formulaire « " + titre + " » dit au client que c'est envoyé, mais rien n'arrive au propriétaire."); }
@@ -359,8 +360,29 @@
           await bouton(b, (b.textContent || "").replace(/\s+/g, " ").trim().slice(0, 50)); await formulaires();
         }
         await formulaires(); large();
+        /* Rien n'est parti et rien n'a menti : la commande se passe en plusieurs étapes (prestation, date, heure, coordonnées) ou le panier était vide.
+           On la refait dans l'ordre, comme un client pressé. */
+        const code = [...document.scripts].slice(1).map((x) => x.textContent).join(" "), veut = ["commande", "reservation"].filter((t) => new RegExp("Imagine\\s*(?:\\?\\.|\\.)\\s*envoyer\\s*\\(\\s*[\"'`]" + t + "[\"'`]").test(code));
+        const reste = () => !perdus.length && (veut.length ? !veut.some((t) => sortes.has(t)) : !arrives.length) && /Imagine\s*(?:\?\.|\.)\s*(?:envoyer|formulaire)\b/.test(code);
+        if (reste()) {
+          insiste = true;
+          const fois = {}, dedans = () => [...document.querySelectorAll("button,[role=button],input[type=submit],input[type=button],a[href^='#'],[onclick]")].filter((x) => voit(x) && !x.disabled && x.getAttribute("aria-disabled") !== "true"); let connus = new Set(), fin = Date.now() + 14000;
+          const nomDe = (x) => (x.textContent || x.value || x.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim().slice(0, 90), cleDe = (x) => (x.id || "") + "|" + nomDe(x);
+          const note = (x) => {
+            const t = nomDe(x); if (!t || /retour|annuler|fermer|supprimer|retirer|enlever|vider|modifier|pr[ée]c[ée]dent|accueil|partager|mentions|favori|^[−–\-×✕‹<+]$/i.test(t)) return -99;
+            const n = /finaliser|confirmer|valider|envoyer|passer (?:la|ma) commande/i.test(t) ? 60 : /continuer|suivant|[ée]tape/i.test(t) ? 55 : /ajouter|au panier/i.test(t) ? 45 : /^\D{0,4}\d{1,2} ?[:h] ?\d{0,2}$/i.test(t) ? 50 : /command|r[ée]serv|rendez-vous|\brdv\b|panier|devis|inscri/i.test(t) ? 30 : 5;
+            return n + (connus.size && !connus.has(cleDe(x)) ? 30 : 0) - 35 * (fois[cleDe(x)] || 0);
+          };
+          for (let i = 0; i < 45 && Date.now() < fin && reste(); i++) { essayes.clear(); essaisDates = i % 7;
+            for (const x of document.querySelectorAll("input,select,textarea")) try { remplit(x); } catch (e) {}
+            const l = dedans(); let b = null, m = -60; for (const x of l) { const n = note(x); if (n > m) { m = n; b = x; } } if (!b) break;
+            connus = new Set(l.map(cleDe)); fois[cleDe(b)] = (fois[cleDe(b)] || 0) + 1; touche = " en touchant le bouton « " + nomDe(b).slice(0, 40) + " »";
+            const p0 = partis; await bouton(b, nomDe(b).slice(0, 50)); await attends(60); await formulaires();
+            if (partis > p0 && recus.length) { await attends(900); juge(nomDe(b).slice(0, 50)); arrives.push(nomDe(b).slice(0, 50)); }
+          }
+        }
         if (blocs.length && ajoutes && !blocs.some((l) => { try { return l().length; } catch (e) { dit("Erreur JavaScript : " + e.message + " (articles du bloc de commande)"); return true; } })) dit("Des articles ont été ajoutés au panier, mais le bloc de commande les voit toujours vides : vérifie la fonction articles.");
-        setTimeout(() => parent.postMessage({ imagine: "controle_fini", arrives, perdus }, "*"), 600);
+        setTimeout(() => parent.postMessage({ imagine: "controle_fini", arrives, perdus, reste: reste() }, "*"), 600);
       }, 1200));
     }
     // Produits épuisés (dits par le commerçant à son employé) : signe « Épuisé » et boutons bloqués, dans n'importe quel site

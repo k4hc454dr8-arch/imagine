@@ -1,0 +1,34 @@
+-- RETOUR EN ARRIÈRE de 20261231_doubles.sql : remet les deux fonctions exactement comme avant.
+CREATE OR REPLACE FUNCTION public.reserver(p_projet uuid, p_type text, p_champs jsonb, p_ip text, p_controle jsonb, p_avec text, p_debut timestamp without time zone, p_duree integer)
+ RETURNS uuid
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'extensions'
+AS $function$
+declare m bigint; s uuid; f timestamp := p_debut + make_interval(mins => p_duree); c jsonb := p_controle;
+begin
+  perform pg_advisory_xact_lock(hashtextextended('agenda' || p_projet::text, 0));
+  if c is null and exists (select 1 from creneaux x where x.projet = p_projet and not x.libre and (x.avec = '') <> (p_avec = '') and tsrange(x.debut, x.fin) && tsrange(p_debut, f)) then
+    c := jsonb_build_object('etat','suspect','recu',0,'note','Un autre rendez-vous existe déjà à cette heure. Vérifiez que quelqu''un est disponible.'); end if;
+  insert into messages(project_id, type, champs, ip_hash, controle) values (p_projet, p_type, p_champs, p_ip, c) returning id, suivi into m, s;
+  insert into creneaux(projet, message_id, avec, debut, fin) values (p_projet, m, p_avec, p_debut, f);
+  return s;
+exception when exclusion_violation then return null;
+end $function$
+;
+CREATE OR REPLACE FUNCTION public.reprendre_creneau(p_message bigint)
+ RETURNS boolean
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'extensions'
+AS $function$
+begin
+  perform 1 from messages where id = p_message and annule_par = 'client' for update; if found then return false; end if;
+  update creneaux set libre = false where message_id = p_message and libre;
+  update messages set annule_le = null, supprime_le = null where id = p_message and annule_le is not null; -- reprise et sortie de corbeille d'un seul coup
+  return true;
+exception when exclusion_violation then return false;
+end $function$
+;
+drop function public.croise(uuid,text,timestamp,timestamp);
+update public.consignes set texte = replace(texte, $t$'' s'il n'y en a qu'un (si le client dit « peu importe », envoie toi-même l'identifiant d'une personne libre à cette heure) ;$t$, $t$'' s'il n'y en a qu'un ;$t$);

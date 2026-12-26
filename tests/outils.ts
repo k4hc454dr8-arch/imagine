@@ -67,7 +67,7 @@ export async function personne(email = crypto.randomUUID().slice(0, 8) + "@test.
 }
 // deno-lint-ignore no-explicit-any
 export async function projet(owner: string, plus: Record<string, any> = {}) {
-  const h = HTML(), p = { edit_token: "t", prompt: "x", status: "ready", title: "Tartes de Jo", html: h, publie_html: h, publie_titre: "Tartes de Jo", publie_le: new Date(), slug: "s-" + crypto.randomUUID().slice(0, 8), actif_jusqua: new Date(Date.now() + 9 * 864e5), owner, ...plus };
+  const h = HTML(), p = { edit_token: "t", prompt: "x", status: "ready", title: "Tartes de Jo", html: h, publie_html: h, publie_titre: "Tartes de Jo", mentions: { nom: "Jo", contact: "jo@ex.fr" }, publie_le: new Date(), slug: "s-" + crypto.randomUUID().slice(0, 8), actif_jusqua: new Date(Date.now() + 9 * 864e5), owner, ...plus };
   return (await sql`insert into projects ${sql(p)} returning *`)[0];
 }
 export async function neuf() {

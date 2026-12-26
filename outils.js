@@ -181,12 +181,12 @@
   /* Contrôle automatique : ouvre le site dans un cadre invisible, touche ses boutons et note les erreurs. */
   window.controler = function (html) {
     return new Promise((ok) => {
-      const f = document.createElement("iframe"), e = new Set(), m = envoisManquants(html), bilan = { arrives: [], perdus: [] }; if (m) { e.add(m); bilan.perdus.push(m); }
+      const f = document.createElement("iframe"), e = new Set(), m = envoisManquants(html), bilan = { arrives: [], perdus: [], reste: /Imagine\s*(?:\?\.|\.)\s*(?:envoyer|formulaire)\b/.test(html) }; if (m) { e.add(m); bilan.perdus.push(m); }
       f.title = "Contrôle"; f.setAttribute("aria-hidden", "true"); f.tabIndex = -1;
       f.style.cssText = "position:fixed;left:0;top:0;width:390px;height:800px;opacity:.01;pointer-events:none;z-index:-1;border:0";
       const fin = () => { removeEventListener("message", ec); clearTimeout(t); f.remove(); ok(Object.assign([...e].slice(0, 12), bilan)); };
-      const ec = (m) => { if (m.source !== f.contentWindow || !m.data) return; if (m.data.imagine === "souci") e.add(String(m.data.t).slice(0, 300)); if (m.data.imagine === "controle_fini") { bilan.arrives.push(...(m.data.arrives || [])); bilan.perdus.push(...(m.data.perdus || [])); fin(); } };
-      const t = setTimeout(fin, 30000);
+      const ec = (m) => { if (m.source !== f.contentWindow || !m.data) return; if (m.data.imagine === "souci") e.add(String(m.data.t).slice(0, 300)); if (m.data.imagine === "controle_fini") { bilan.arrives.push(...(m.data.arrives || [])); bilan.perdus.push(...(m.data.perdus || [])); bilan.reste = !!m.data.reste; fin(); } };
+      const t = setTimeout(fin, 45000);
       addEventListener("message", ec); document.body.append(f);
       afficherSite(f, html, "controle", outilsEssai("controle", () => {}), true);
     });
