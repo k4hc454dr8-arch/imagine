@@ -150,21 +150,25 @@ def _(p, S):
 def _(p, S):
     p.route('**/creer*', lambda r: r.fallback()); connecte(p); src = open(os.path.join(RACINE, 'index.html'), encoding='utf8').read(); assert "mon ${mot}</button>'" not in src, 'le client lit « ${mot} »'
 
-@test('I1 · Imagine ne se zoome pas, comme une vraie appli ; un site dans un navigateur, si')
+@test('J1 · Imagine ne se zoome pas, comme une vraie appli ; un site dans un navigateur, si')
 def _(p, S):
     global SITE; vieux = SITE; SITE = LONG = '<!doctype html><html><head><title>L</title></head><body><h1>Haut</h1><div style="height:3000px">x</div></body></html>'
     c = p.context.browser.new_context(viewport={'width': 390, 'height': 844}, has_touch=True, is_mobile=True, device_scale_factor=2); c.route('**/*', faux(S)); c.set_default_timeout(8000)
-    def pince(q, x=195, y=400):
-        d = c.new_cdp_session(q); q.wait_for_timeout(500); d.send('Input.synthesizePinchGesture', {'x': x, 'y': y, 'scaleFactor': 2.5, 'gestureSourceType': 'touch'}); q.wait_for_timeout(300); return q.evaluate('visualViewport.scale')
+    def doigts(q, pas):  # de vrais doigts : une liste de positions par instant
+        q.evaluate('scrollTo(0,0)'); glisse(q, 8); assert q.evaluate('scrollY') > 50, 'on ne peut plus faire défiler'
+        for i, l in enumerate(pas): d.send('Input.dispatchTouchEvent', {'type': 'touchMove' if i else 'touchStart', 'touchPoints': pt(l)}); q.wait_for_timeout(16)
+        d.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []}); q.wait_for_timeout(500)
+    def pince(q, y=400): doigts(q, [[(180 - k * 9, y), (210 + k * 9, y)] for k in range(14)]); return q.evaluate('visualViewport.scale')
+    glisse = lambda q, x: doigts(q, [[(x, 600 - k * 20)] for k in range(20)])
     refuse = "()=>{const e=new Event('gesturestart',{cancelable:true,bubbles:true});document.body.dispatchEvent(e);return e.defaultPrevented}"
     try:
         q = c.new_page(); connecte(q); assert abs(pince(q) - 1) < .01, 'l\'accueil se zoome'; assert q.evaluate(refuse), 'iPhone : pincement pas refusé'
-        S.html = LONG; q.goto(B + 'index.html?x#p/' + PID); pv = q.locator('#pv iframe, iframe#pv').first; pv.scroll_into_view_if_needed(); b = pv.bounding_box(); assert abs(pince(q, b['x'] + b['width'] / 2, b['y'] + min(b['height'] / 2, 200)) - 1) < .01, 'l\'aperçu se zoome'
+        S.html = LONG; q.goto(B + 'index.html?x#p/' + PID); pv = q.locator('#pv iframe, iframe#pv').first; pv.scroll_into_view_if_needed(); b = pv.bounding_box(); assert abs(pince(q, b['y'] + min(b['height'] / 2, 200)) - 1) < .01, 'l\'aperçu se zoome'
         f = next(x for x in q.frames if x != q.main_frame); assert f.evaluate(refuse), 'iPhone : aperçu pas protégé'
         d = c.new_cdp_session(q); q.evaluate('scrollTo(0,0)'); q.wait_for_timeout(200); d.send('Input.synthesizeScrollGesture', {'x': 8, 'y': 650, 'yDistance': -400, 'gestureSourceType': 'touch'}); q.wait_for_timeout(300); assert q.evaluate('scrollY') > 50, 'on ne peut plus faire défiler'
         w = c.new_page(); w.goto(B + 's/?test'); w.frame_locator('#f').get_by_text('Haut').wait_for(); assert pince(w) > 1.5, 'les visiteurs ne peuvent plus agrandir'
         a = c.new_page(); a.add_init_script("Object.defineProperty(navigator,'standalone',{get:()=>true})"); a.goto(B + 's/?test'); a.frame_locator('#f').get_by_text('Haut').wait_for(); assert abs(pince(a) - 1) < .01, 'le site installé se zoome'; assert next(x for x in a.frames if x != a.main_frame).evaluate(refuse)
-        d = c.new_cdp_session(a); d.send('Input.synthesizeScrollGesture', {'x': 195, 'y': 500, 'yDistance': -400, 'gestureSourceType': 'touch'}); a.wait_for_timeout(300); assert next(x for x in a.frames if x != a.main_frame).evaluate('scrollY') > 50, 'le site installé ne défile plus'
+        glisse(a, 195); assert next(x for x in a.frames if x != a.main_frame).evaluate('scrollY') > 50, 'le site installé ne défile plus'
     finally: SITE = vieux; c.close()
 
 rates = 0
