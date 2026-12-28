@@ -1,6 +1,18 @@
 /* Affiche un site créé par Imagine dans un cadre isolé.
    Le cadre n'a pas accès à la page qui l'entoure ; sa mémoire (localStorage) est gardée ici, séparée pour chaque site. */
 (function () {
+  /* Comme une vraie application : ni pincement, ni double toucher, ni zoom tout seul en écrivant dans un champ.
+     Imagine : toujours. Site d'un client : seulement ouvert depuis l'écran d'accueil ; dans un navigateur, ses visiteurs peuvent toujours agrandir. */
+  const FIGE = function () {
+    const s = document.createElement("style"); s.textContent = "html,body{touch-action:pan-x pan-y!important}"; (document.head || document.documentElement).append(s);
+    for (const g of ["gesturestart", "gesturechange"]) document.addEventListener(g, (e) => e.preventDefault(), { passive: false }); // iPhone
+    addEventListener("wheel", (e) => { if (e.ctrlKey) e.preventDefault(); }, { passive: false }); // pavé tactile d'un ordinateur
+  };
+  let fige = false;
+  window.commeUneAppli = function () {
+    if (fige) return; fige = true; FIGE();
+    const m = document.querySelector("meta[name=viewport]"); if (m) m.content = "width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover";
+  };
   const DANS = function (init, controle) {
     const mem = (o, dit) => ({
       getItem: (k) => (Object.prototype.hasOwnProperty.call(o, k) ? o[k] : null),
@@ -434,7 +446,7 @@
   window.afficherSite = function (iframe, html, cle, outils, controle) {
     const k = "imagine_mem_" + cle; let init = {};
     try { init = (!controle && JSON.parse(localStorage.getItem(k))) || {}; } catch (e) {}
-    const code = "<script>(" + DANS + ")(" + JSON.stringify(init).replace(/</g, "\\u003c") + "," + !!controle + ")<\/script>";
+    const code = "<script>(" + DANS + ")(" + JSON.stringify(init).replace(/</g, "\\u003c") + "," + !!controle + ")" + (fige ? ";(" + FIGE + ")()" : "") + "<\/script>";
     addEventListener("message", function ecoute(e) {
       if (!iframe.isConnected) return removeEventListener("message", ecoute);
       if (e.source !== iframe.contentWindow || !e.data) return;
