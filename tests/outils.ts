@@ -46,13 +46,14 @@ globalThis.fetch = (async (a: string | URL | Request, o?: RequestInit) => {
     return new Response([{ type: "message_start", message: { usage: { input_tokens: 10 } } }, { type: "content_block_delta", delta: { type: "text_delta", text: t } }, { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 10 } }].map((e) => "data: " + JSON.stringify(e) + "\n\n").join(""));
   }
   if (u.href.startsWith("https://k4hc454dr8-arch.github.io/imagine/s/")) return new Response(faux.page);
+  if (u.hostname === "data.geopf.fr") return rep({ features: [] });
   throw new Error("Adresse non prévue dans les tests : " + r.url);
 }) as typeof fetch;
 const enFond: Promise<unknown>[] = [];
 // deno-lint-ignore no-explicit-any
 (globalThis as any).EdgeRuntime = { waitUntil: (p: Promise<unknown>) => enFond.push(p) };
 const servir = Deno.serve;
-for (const n of ["publier", "employe", "compte", "creer", "assistant", "paiement", "domaine", "donnees", "partage", "sauvegarde"]) {
+for (const n of ["publier", "employe", "compte", "creer", "assistant", "paiement", "domaine", "donnees", "partage", "sauvegarde", "carte", "clips", "images", "voix"]) {
   // deno-lint-ignore no-explicit-any
   (Deno as any).serve = (f: any) => { programmes[n] = f; };
   await import(`file://${SOURCE}/supabase/functions/${n}/index.ts`);
@@ -61,9 +62,9 @@ Deno.serve = servir;
 
 // deno-lint-ignore no-explicit-any
 export async function appel(programme: string, corps: unknown, qui?: string, ip = "1.1.1.1"): Promise<any> {
-  const r = await programmes[programme](new Request(BASE + "/functions/v1/" + programme, { method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": ip, ...(qui ? { authorization: "Bearer " + qui } : {}) }, body: JSON.stringify(corps) }));
+  const r = await programmes[programme](new Request(BASE + "/functions/v1/" + programme, { method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": ip, ...(qui ? { authorization: "Bearer " + qui } : {}) }, body: typeof corps === "string" ? corps : JSON.stringify(corps) }));
   const t = await r.text(); while (enFond.length) await enFond.shift();
-  const l = t.trim().split("\n").map((x) => JSON.parse(x)); return { ...l.at(-1), statut: r.status };
+  const l = t.trim().split("\n").filter(Boolean).map((x) => { try { return JSON.parse(x); } catch { return { texte: x }; } }); return { ...l.at(-1), statut: r.status };
 }
 export const HTML = (prix = "10", plus = "") => `<!doctype html><html><head><title>Tartes de Jo</title><meta name="description" content="Tartes &amp; gâteaux maison"><script type="application/json" id="fiche">{"sections":[{"titre":"Prix","champs":[{"cle":"prix_pommes","label":"Tarte aux pommes","type":"prix","valeur":"${prix}"}]}]}</script></head><body>Tarte aux pommes, avec Léa (lea)${plus}</body></html>`;
 export async function personne(email = crypto.randomUUID().slice(0, 8) + "@test.fr", admin = false) {

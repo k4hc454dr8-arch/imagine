@@ -1,4 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { corpsDe, limite } from "./commun.ts";
 import { chercher, libre } from "./noms.ts";
 import { clesPresentes, ovh } from "./ovh.ts";
 import { cf } from "./cloudflare.ts";
@@ -7,7 +8,7 @@ import { courriel } from "./courriel.ts";
 
 // Noms de domaine : recherche, choix avant le paiement, puis achat chez OVH et branchement chez Cloudflare.
 // Un achat ne part que si le projet est payé ET que reglages.achat_domaines l'autorise.
-const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
+const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false }, global: { fetch: limite() } });
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, "Content-Type": "application/json" } });
 
@@ -148,6 +149,11 @@ async function essaiCloudflare() {
   return sortie;
 }
 
+// Prend une place AVANT d'agir : des demandes envoyées au même instant ne passent pas ensemble. Rien = plein.
+async function place(h: string, action: string, regle: { par: string; max: number; secondes?: number }, user: string | null, projet: string | null) {
+  const { data, error } = await db.rpc("place_journal", { p_ip: h, p_action: action, p_user: user, p_projet: projet, p_regles: [regle] }); if (error) throw error;
+  return data as number | null;
+}
 async function essai(domaine: string) {
   const manque = clesPresentes();
   if (manque.length) return { manque };
@@ -172,7 +178,7 @@ async function essai(domaine: string) {
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
-    const b = await req.json();
+    const b = await corpsDe(req);
     if (["essai", "avancer", "installer"].includes(b.action)) {
       const { data } = await db.from("reglages").select("valeur").eq("cle", "essai_domaine").maybeSingle();
       if (!data?.valeur?.jeton || data.valeur.jeton !== b.jeton) return json({ erreur: "Interdit." }, 403);
@@ -208,10 +214,7 @@ Deno.serve(async (req) => {
       const domaine = String(b.domaine ?? "").toLowerCase();
       if (!/^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]\.fr$/.test(domaine)) return json({ erreur: "Ce nom n'est pas possible." }, 400);
       const t = titulaire(b.titulaire); if (t.erreur) return json({ erreur: t.erreur }, 400);
-      const h = new Date(Date.now() - 86400000).toISOString();
-      const { count } = await db.from("journal").select("id", { count: "exact", head: true }).eq("action", "domaine").eq("user_id", u.user.id).gte("created_at", h);
-      if ((count ?? 0) >= 8) return json({ erreur: "Trop d'essais aujourd'hui. Réessayez demain." }, 429);
-      await db.from("journal").insert({ action: "domaine", user_id: u.user.id, project_id: p.id, ip_hash: "" }).throwOnError();
+      if (!(await place("", "domaine", { par: "user", max: 8, secondes: 86400 }, u.user.id, p.id))) return json({ erreur: "Trop d'essais aujourd'hui. Réessayez demain." }, 429);
       const { data: autre } = await db.from("domaines").select("id,projet,etat,maj,projects(abonnement)").eq("domaine", domaine).neq("projet", p.id).maybeSingle();
       // deno-lint-ignore no-explicit-any
       if (autre) { if (autre.etat !== "choisi" || (autre as any).projects?.abonnement || Date.parse(autre.maj) > Date.now() - 2 * 86400000) return json({ erreur: "Ce nom vient d'être choisi par quelqu'un d'autre." }, 409); await db.from("domaines").delete().eq("id", autre.id); }

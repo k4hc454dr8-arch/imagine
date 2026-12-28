@@ -1,8 +1,9 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { corpsDe, limite } from "./commun.ts";
 
 // Comptoir des clips d'Imagine : prend la commande, vérifie à qui elle est et compte par client.
 // La fabrication n'est PAS branchée ici : les commandes attendent dans la table « clips ».
-const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
+const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false }, global: { fetch: limite() } });
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, "Content-Type": "application/json" } });
 const UUID = /^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -14,7 +15,7 @@ Deno.serve(async (req) => {
   try {
     const { data: u } = await db.auth.getUser((req.headers.get("authorization") || "").replace(/^Bearer\s+/i, ""));
     if (!u.user) return json({ erreur: "Connectez-vous pour continuer.", connexion: true }, 401);
-    const moi = u.user.id, b = await req.json();
+    const moi = u.user.id, b = await corpsDe(req);
     const [{ data: c }, { data: r }] = await Promise.all([
       db.from("clients").select("admin").eq("user_id", moi).maybeSingle(),
       db.from("reglages").select("valeur").eq("cle", "clips").maybeSingle(),

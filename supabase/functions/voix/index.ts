@@ -1,7 +1,8 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { connexionDe, corpsDe, limite } from "./commun.ts";
 
 // Dictée : le téléphone enregistre, un petit programme chez Cloudflare (Workers AI) écrit ce qui est dit. Le son n'est gardé nulle part.
-const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
+const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false }, global: { fetch: limite() } });
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, "Content-Type": "application/json" } });
 const SCRIPT = `
@@ -33,6 +34,11 @@ async function installer() {
   await cf("POST", base + "/scripts/imagine-voix/subdomain", { enabled: true });
   await db.from("reglages").upsert({ cle: "voix", valeur: { adresse: `https://imagine-voix.${sous}.workers.dev/`, cle } }, { onConflict: "cle" }).throwOnError();
 }
+// Prend une place AVANT d'agir : des demandes envoyées au même instant ne passent pas ensemble. Rien = plein.
+async function place(h: string, action: string, regle: { par: string; max: number; secondes?: number }, user: string | null, projet: string | null) {
+  const { data, error } = await db.rpc("place_journal", { p_ip: h, p_action: action, p_user: user, p_projet: projet, p_regles: [regle] }); if (error) throw error;
+  return data as number | null;
+}
 async function ecrire(son: string, langue: string) {
   const { data } = await db.from("reglages").select("valeur").eq("cle", "voix").single();
   const r = await fetch(data!.valeur.adresse, { method: "POST", headers: { "x-cle": data!.valeur.cle, "content-type": "application/json" }, body: JSON.stringify({ son, langue }), signal: AbortSignal.timeout(40000) });
@@ -46,7 +52,7 @@ async function ecrire(son: string, langue: string) {
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
-    const b = await req.json(), langue = b.langue === "fr" ? "fr" : "" /* vide : la langue parlée est reconnue, jamais traduite */, son = String(b.son ?? "");
+    const b = await corpsDe(req), langue = b.langue === "fr" ? "fr" : "" /* vide : la langue parlée est reconnue, jamais traduite */, son = String(b.son ?? "");
     if (b.jeton) {
       const { data } = await db.from("reglages").select("valeur").eq("cle", "essai_domaine").maybeSingle();
       if (!data?.valeur?.jeton || data.valeur.jeton !== b.jeton) return json({ erreur: "Interdit." }, 403);
@@ -54,11 +60,8 @@ Deno.serve(async (req) => {
     }
     if (son.length < 2000 || son.length > 5_500_000 || !/^[A-Za-z0-9+/=]+$/.test(son.slice(0, 400) + son.slice(-400))) return json({ erreur: "Je n'ai pas reçu le son. Réessayez." }, 400);
     const { data: u } = await db.auth.getUser((req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "") || "x");
-    const h = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("imagine:" + ((req.headers.get("x-forwarded-for") || "").split(",")[0].trim() || "inconnu"))))].map((x) => x.toString(16).padStart(2, "0")).join("");
-    const q = db.from("journal").select("id", { count: "exact", head: true }).eq("action", "voix").gte("created_at", new Date(Date.now() - 86400000).toISOString());
-    const { count } = await (u?.user ? q.eq("user_id", u.user.id) : q.eq("ip_hash", h).is("user_id", null));
-    if ((count ?? 0) >= (u?.user ? 200 : 20)) return json({ erreur: "Vous avez beaucoup dicté aujourd'hui. Écrivez votre message, ou réessayez demain." }, 429);
-    await db.from("journal").insert({ ip_hash: h, action: "voix", user_id: u?.user?.id ?? null }).throwOnError();
+    const h = await connexionDe(req);
+    if (!(await place(h, "voix", u?.user ? { par: "user", max: 200, secondes: 86400 } : { par: "ip_seule", max: 20, secondes: 86400 }, u?.user?.id ?? null, null))) return json({ erreur: "Vous avez beaucoup dicté aujourd'hui. Écrivez votre message, ou réessayez demain." }, 429);
     return json({ texte: await ecrire(son, langue) });
   } catch (e) {
     console.error(e);

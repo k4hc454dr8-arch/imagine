@@ -1,0 +1,80 @@
+-- RETOUR EN ARRIÈRE de 20261233_limites.sql, APRÈS avoir remis les anciens programmes. Aucune commande, aucun projet, aucun compte n'est touché.
+-- Les deux fonctions ci-dessous sont celles qui étaient en ligne avant.
+CREATE OR REPLACE FUNCTION public.reserver(p_projet uuid, p_type text, p_champs jsonb, p_ip text, p_controle jsonb, p_avec text, p_debut timestamp without time zone, p_duree integer)
+ RETURNS uuid
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'extensions'
+AS $function$
+declare m bigint; s uuid; f timestamp := p_debut + make_interval(mins => p_duree);
+begin
+  perform pg_advisory_xact_lock(hashtextextended('agenda' || p_projet::text, 0));
+  if croise(p_projet, p_avec, p_debut, f) then return null; end if;
+  insert into messages(project_id, type, champs, ip_hash, controle) values (p_projet, p_type, p_champs, p_ip, p_controle) returning id, suivi into m, s;
+  insert into creneaux(projet, message_id, avec, debut, fin) values (p_projet, m, p_avec, p_debut, f);
+  return s;
+exception when exclusion_violation then return null;
+end $function$;
+CREATE OR REPLACE FUNCTION public.autorise(p_user uuid, p_action text, p_project uuid, p_ip text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+declare l jsonb; est_admin boolean; sites int; n int; j bigint; paye boolean; mois timestamptz := now() - interval '30 days';
+begin
+  perform pg_advisory_xact_lock(hashtextextended(p_user::text, 0));
+  insert into clients(user_id) values (p_user) on conflict do nothing;
+  select admin into est_admin from clients where user_id = p_user;
+  select valeur into l from reglages where cle = 'limites';
+  if not est_admin then
+    select count(*) into n from journal where user_id = p_user and action = p_action || '_rate' and created_at > now() - interval '1 day';
+    if n >= (case when p_action = 'creer' then 3 else 10 end) then return jsonb_build_object('erreur', 'Plusieurs essais n''ont pas abouti aujourd''hui. Réessayez demain, avec une demande plus simple.'); end if;
+    select count(*) into sites from projects where owner = p_user and actif_jusqua > now();
+    if sites = 0 and essais_epuises() and (p_action not in ('modifier','discuter') or cout_ia(p_user) < coalesce((l->>'ia_dollars_essai')::numeric, 1.5)) then return jsonb_build_object('erreur', 'Beaucoup de monde aujourd''hui : les essais gratuits reprennent demain.' || case when p_project is not null then ' Vos textes et vos prix restent modifiables, et un projet mis en ligne continue tout de suite.' else '' end, 'payer', p_project is not null); end if;
+    if sites > 0 and ia_epuisee(p_user) then return jsonb_build_object('erreur', 'Vous avez utilisé tous vos changements par l''IA de ces 30 jours. Vos textes, vos prix et vos photos restent modifiables sans limite. Pour un gros changement, écrivez-nous dans « Aide ».'); end if;
+    if sites = 0 then
+      select count(*) into n from journal where action in ('creer','creer_rate') and created_at > now() - interval '1 day';
+      if p_action in ('creer','idee') and n >= (l->>'gratuit_par_jour_total')::int then
+        return jsonb_build_object('erreur', 'Beaucoup de monde aujourd''hui : les créations gratuites reprennent demain.'); end if;
+      select count(distinct user_id) into n from journal where ip_hash = p_ip and action = 'creer' and user_id <> p_user and created_at > mois;
+      if p_action in ('creer','idee') and n >= (l->>'comptes_par_ip')::int then
+        return jsonb_build_object('erreur', 'La création offerte a déjà été utilisée plusieurs fois depuis cette connexion.', 'payer', true); end if;
+    end if;
+    if p_action in ('creer','idee') then
+      if sites = 0 then
+        select count(*) into n from journal where user_id = p_user and action = 'creer';
+        if n >= (l->>'creations_offertes')::int then return jsonb_build_object('erreur', 'Votre création offerte est utilisée. Mettez votre projet en ligne pour en créer d''autres.', 'payer', true); end if;
+      else
+        select count(*) into n from journal where user_id = p_user and action = 'creer' and created_at > mois;
+        if n >= sites * (l->>'creations_par_site_paye')::int + (l->>'creations_offertes')::int then return jsonb_build_object('erreur', 'Vous avez utilisé toutes vos créations du mois.'); end if;
+      end if;
+    end if; if p_action in ('modifier','discuter') then
+      -- Autant de changements qu'on veut ; seule limite, par jour, contre les robots
+      if not exists (select 1 from projects where id = p_project and owner = p_user) then return jsonb_build_object('erreur', 'Projet introuvable.'); end if;
+      if sites = 0 and cout_ia(p_user) >= coalesce((l->>'ia_dollars_essai')::numeric, 1.5) then return jsonb_build_object('erreur', 'Les changements offerts de l''essai sont terminés. Mettez votre projet en ligne pour continuer à le modifier avec l''IA. Vos textes et vos prix restent modifiables gratuitement.', 'payer', true); end if;
+      select count(*) into n from journal where user_id = p_user and action = p_action and created_at > now() - interval '1 day';
+      if n >= (l->>(case p_action when 'modifier' then 'changements_par_jour' else 'discussion_par_jour' end))::int then return jsonb_build_object('erreur', 'Vous avez fait énormément de changements aujourd''hui. On reprend demain.'); end if;
+    elsif p_action = 'idee' then
+      if sites = 0 then
+        select count(*) into n from journal where user_id = p_user and action = 'idee';
+        if n >= (l->>'idees_offertes')::int then return jsonb_build_object('erreur', 'Vous avez vu toutes les propositions offertes. Mettez un projet en ligne pour en créer d''autres.', 'payer', true); end if;
+      else
+        select count(*) into n from journal where user_id = p_user and action = 'idee' and created_at > now() - interval '1 day';
+        if n >= 40 then return jsonb_build_object('erreur', 'Limite du jour atteinte. Réessayez demain.'); end if;
+      end if;
+    elsif p_action in ('baguette','questions') then
+      if sites = 0 then
+        select count(*) into n from journal where user_id = p_user and action = p_action;
+        if n >= (l->>(case p_action when 'baguette' then 'baguette_offerte' else 'questions_offertes' end))::int then return jsonb_build_object('erreur', 'La baguette magique offerte est terminée. Décrivez votre projet vous-même, ou mettez un projet en ligne pour en profiter à nouveau.', 'payer', true); end if;
+      else
+        select count(*) into n from journal where user_id = p_user and action = p_action and created_at > now() - interval '1 day';
+        if n >= 40 then return jsonb_build_object('erreur', 'Limite du jour atteinte. Réessayez demain.'); end if;
+      end if;
+    end if;
+  end if;
+  insert into journal(ip_hash, action, project_id, user_id) values (p_ip, p_action, p_project, p_user) returning id into j;
+  return jsonb_build_object('ok', true, 'journal', j);
+end $function$;
+drop function public.place_journal(text,text,jsonb,uuid,uuid), public.place_envois(text,jsonb,int,int), public.place_element(uuid,uuid,text,json,boolean), public.place_echange(bigint,text,text,int), public.place_membre(uuid,text,int);
+-- L'ancien code famille (minimalin_*) reste fermé : plus rien ne s'en sert.

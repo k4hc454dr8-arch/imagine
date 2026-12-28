@@ -1,4 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { connexionDe, corpsDe, limite } from "./commun.ts";
 import { connexion, envoyer, pourClient, pourLimite, pourPatron, pourSignalement, pret, retrouver } from "./courriel.ts";
 import { remplaceTexte } from "./texte.ts";
 import { epuise, vieDe } from "./vie.ts";
@@ -8,7 +9,7 @@ import { joignable, masque } from "./contact.ts";
 import { type Creneau, ecritMoment, ici, lisCreneau, occupes, qui, zone } from "./agenda.ts";
 
 // Mise en ligne des projets, comptes clients et signalements.
-const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
+const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false }, global: { fetch: limite() } });
 const cors = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info",
@@ -16,11 +17,6 @@ const cors = {
 };
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, "Content-Type": "application/json" } });
 
-async function ipHash(req: Request) {
-  const ip = (req.headers.get("x-forwarded-for") || "").split(",")[0].trim() || "inconnu";
-  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("imagine:" + ip));
-  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
 async function client(req: Request) {
   const t = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
   if (!t) return null;
@@ -34,11 +30,15 @@ const MOI = "https://k4hc454dr8-arch.github.io/imagine/";
 // Continue en arrière-plan : une panne d'e-mail ne bloque jamais une commande
 // deno-lint-ignore no-explicit-any
 const ensuite = (f: () => Promise<unknown>) => { const p = f().catch((e) => console.error("sonnette", (e as Error).message)); (globalThis as any).EdgeRuntime?.waitUntil?.(p); };
+// Prend une place AVANT d'agir : des demandes envoyées au même instant ne passent pas ensemble. Rien = plein.
 async function quota(cible: string, max: number) {
-  const { count } = await db.from("envois").select("id", { count: "exact", head: true }).eq("cible", cible).gte("created_at", new Date(Date.now() - 86400000).toISOString());
-  if ((count ?? 0) >= max) return false;
-  await db.from("envois").insert({ ip_hash: "sonnette", cible }).throwOnError();
-  return true;
+  const { data, error } = await db.rpc("place_envois", { p_ip: "sonnette", p_cibles: [{ cible, max }] }); if (error) throw error;
+  return !!data;
+}
+// Prend une place AVANT d'agir : des demandes envoyées au même instant ne passent pas ensemble. Rien = plein.
+async function place(h: string, action: string, regles: { par: string; max: number; secondes: number }[], projet: string) {
+  const { data, error } = await db.rpc("place_journal", { p_ip: h, p_action: action, p_projet: projet, p_regles: regles }); if (error) throw error;
+  return data as number | null;
 }
 // Déjà un message non lu, signalé il y a moins de 2 h ? Alors pas de nouvel e-mail.
 async function dejaPrevenu(message: number, de: string, echange: number) {
@@ -101,8 +101,7 @@ async function sonneClient(message: number, texte: string) {
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
-    // Un caractère nul (copié-collé abîmé) ferait échouer l'enregistrement : on l'enlève partout
-    const b = JSON.parse((await req.text()).replace(/(?<!\\)((?:\\\\)*)\\u0000/g, "$1"));
+    const b = await corpsDe(req);
     if (b.message !== undefined && !Number.isSafeInteger(Number(b.message))) b.message = 0;
 
     // E-mail de connexion en français, avec un code à écrire dans l'appli
@@ -110,7 +109,7 @@ Deno.serve(async (req) => {
       if (!pret()) return json({ repli: true });
       const email = String(b.email ?? "").trim().toLowerCase();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 200) return json({ erreur: "Écrivez une adresse e-mail valide." }, 400);
-      const { data: place, error: ep } = await db.rpc("place_code", { p_email: email, p_ip: await ipHash(req) }); if (ep) throw ep;
+      const { data: place, error: ep } = await db.rpc("place_code", { p_email: email, p_ip: await connexionDe(req) }); if (ep) throw ep;
       if (place === "attends") return json({ erreur: "Un e-mail vient déjà de partir. Attendez une minute." }, 429);
       if (place === "trop") return json({ erreur: "Trop de demandes. Réessayez dans une heure." }, 429);
       if (place === "repli") return json({ repli: true });
@@ -170,9 +169,8 @@ Deno.serve(async (req) => {
       if (motif.length < 5) return json({ erreur: "Expliquez le problème en quelques mots." }, 400);
       const { data: p } = await db.from("projects").select("id,title,publie_titre").eq("slug", slug).maybeSingle();
       if (!p) return json({ erreur: "Site introuvable." }, 404);
-      const h = await ipHash(req);
-      const { count } = await db.from("signalements").select("id", { count: "exact", head: true }).eq("ip_hash", h).gte("created_at", new Date(Date.now() - 86400000).toISOString());
-      if ((count ?? 0) >= 5) return json({ erreur: "Vous avez déjà envoyé plusieurs signalements aujourd'hui." }, 429);
+      const h = await connexionDe(req);
+      if (!(await place(h, "signaler", [{ par: "ip", max: 5, secondes: 86400 }], p.id))) return json({ erreur: "Vous avez déjà envoyé plusieurs signalements aujourd'hui." }, 429);
       await db.from("signalements").insert({ slug, motif, ip_hash: h }).throwOnError();
       ensuite(async () => {
         const a = pret() ? await adresseAdmin() : undefined; if (!a || !(await quota("signalement:" + slug, 3)) || !(await quota("signalements", 15))) return;
@@ -203,7 +201,7 @@ Deno.serve(async (req) => {
         const nom = epuise(champs, (await vieDe(db, p.id)).ruptures);
         if (nom) return json({ erreur: `« ${nom} » n'est plus disponible pour le moment. Choisissez autre chose.`, epuise: nom }, 409);
       }
-      const h = await ipHash(req), depuis = new Date(Date.now() - 86400000).toISOString();
+      const h = await connexionDe(req), depuis = new Date(Date.now() - 86400000).toISOString();
       let type = ["contact", "reservation", "commande", "devis", "inscription"].includes(b.type) ? b.type : "message";
 
       // Le client annule : c'est SA demande qui change d'état. Il le prouve avec la clé gardée sur son téléphone.
@@ -229,20 +227,26 @@ Deno.serve(async (req) => {
       // deno-lint-ignore no-explicit-any
       const [ici1, partout, tot] = await Promise.all([combien((q: any) => q.eq("ip_hash", h).eq("project_id", p.id)), combien((q: any) => q.eq("ip_hash", h)), combien((q: any) => q.eq("project_id", p.id))]);
       if (ici1 >= 60 || partout >= 200 || tot >= 1000 || (tot >= 300 && ici1 >= 3)) return json({ erreur: "Trop d'envois aujourd'hui. Réessayez demain." }, 429);
+      const envoi = await place(h, "message", [{ par: "ip_projet", max: 60, secondes: 86400 }, { par: "ip", max: 200, secondes: 86400 }, { par: "projet", max: 1000, secondes: 86400 }], p.id);
+      if (!envoi) return json({ erreur: "Trop d'envois aujourd'hui. Réessayez demain." }, 429);
+      const rends = () => db.from("journal").delete().eq("id", envoi).then(() => {}, () => {}); // envoi qui n'a rien donné
       const douteux = ici1 >= 20 || tot >= 300;
       let c: Controle | null = controle(type, champs, p.publie_html);
       let suivi: string;
       if (b.creneau && type === "reservation") {
-        const r: Creneau | string = lisCreneau(b.creneau, zone(p.fuseau)); if (typeof r === "string") return json({ erreur: r }, 400);
+        const r: Creneau | string = lisCreneau(b.creneau, zone(p.fuseau)); if (typeof r === "string") { await rends(); return json({ erreur: r }, 400); }
         ecritMoment(champs, r);
         // Une même connexion ne peut pas remplir l'agenda à elle seule
         const { count: pris } = await db.from("messages").select("id,creneaux!inner(id)", { count: "exact", head: true }).eq("project_id", p.id).eq("ip_hash", h).is("annule_le", null).gte("created_at", depuis);
-        if ((pris ?? 0) >= 6) return json({ erreur: "Vous avez déjà réservé plusieurs moments aujourd'hui. Contactez directement le propriétaire." }, 429);
+        const assez = async () => { await rends(); return json({ erreur: "Vous avez déjà réservé plusieurs moments aujourd'hui. Contactez directement le propriétaire." }, 429); };
+        if ((pris ?? 0) >= 6) return assez();
         // Un nom que le site ne connaît pas : la demande passe, mais le commerçant est prévenu
         if (r.avec && !p.publie_html.normalize("NFC").toLowerCase().includes(r.avec)) c = { etat: "suspect", recu: 0, note: "Cette réservation est pour un nom absent de votre site. Vérifiez avant de confirmer." };
         const { data, error } = await db.rpc("reserver", { p_projet: p.id, p_type: type, p_champs: champs, p_ip: h, p_controle: c, p_avec: r.avec, p_debut: r.debut, p_duree: r.duree });
+        if (error?.code === "IM002") return assez(); // plusieurs envois au même instant
         if (error) throw error;
         if (!data) {
+          await rends();
           // Le premier envoi a pu passer pendant qu'on attendait : c'est peut-être sa propre réservation
           const { data: l } = await db.from("messages").select("suivi,champs").eq("project_id", p.id).eq("ip_hash", h).eq("type", type).is("supprime_le", null).gte("created_at", new Date(Date.now() - 600000).toISOString()).limit(20), mien = cle && l?.find((x) => JSON.stringify(x.champs) === JSON.stringify(champs));
           if (mien) return json({ ok: true, suivi: mien.suivi });
@@ -254,7 +258,7 @@ Deno.serve(async (req) => {
         // Le site a un agenda, mais cette demande n'y est pas passée : l'heure n'est pas bloquée
         if (type === "reservation" && !c && /\bcreneau\b/.test(p.publie_html)) c = { etat: "suspect", recu: 0, note: "Cette demande n'a pas bloqué d'heure dans l'agenda. Vérifiez que le moment est libre." };
         const { data: neuf, error } = await db.from("messages").insert({ project_id: p.id, type, champs, ip_hash: h, controle: c, cle, douteux }).select("suivi").single();
-        if (error?.code === "23505") { const s = await dejaLa(); if (s) return json({ ok: true, suivi: s }); }
+        if (error?.code === "23505") { await rends(); const s = await dejaLa(); if (s) return json({ ok: true, suivi: s }); }
         if (error) throw error;
         suivi = neuf.suivi;
       }
@@ -268,14 +272,12 @@ Deno.serve(async (req) => {
     // Le client a changé de téléphone ou vidé son navigateur : on lui renvoie ses liens privés par e-mail.
     // Même réponse que l'adresse soit connue ou non, pour ne rien révéler.
     if (b.action === "suivi_retrouver") {
-      const email = String(b.email ?? "").trim().toLowerCase(), h = await ipHash(req), heure = new Date(Date.now() - 3600000).toISOString();
+      const email = String(b.email ?? "").trim().toLowerCase(), h = await connexionDe(req);
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 200) return json({ erreur: "Écrivez une adresse e-mail valide." }, 400);
       const p = await siteOuvert(b.slug, "id,slug,title,publie_titre,fuseau"); if (!p) return json(FERME, 404);
       if (!pret()) return json({ erreur: "Ce service n'est pas disponible pour le moment." }, 503);
-      const { count: a } = await db.from("envois").select("id", { count: "exact", head: true }).eq("cible", "suivi:" + email).gte("created_at", heure);
-      const { count: c } = await db.from("envois").select("id", { count: "exact", head: true }).eq("ip_hash", h).gte("created_at", heure);
-      if ((a ?? 0) >= 3 || (c ?? 0) >= 15) return json({ erreur: "Trop de demandes. Réessayez dans une heure." }, 429);
-      await db.from("envois").insert({ ip_hash: h, cible: "suivi:" + email }).throwOnError();
+      const { data: libre, error: el } = await db.rpc("place_envois", { p_ip: h, p_cibles: [{ cible: "suivi:" + email, max: 3, secondes: 3600 }], p_par_ip: 15 }); if (el) throw el;
+      if (!libre) return json({ erreur: "Trop de demandes. Réessayez dans une heure." }, 429);
       const { data: l } = await db.from("messages").select("suivi,type,champs,created_at").eq("project_id", p.id).order("id", { ascending: false }).limit(1000);
       const miens = (l ?? []).filter((m) => Object.values(m.champs ?? {}).some((x) => typeof x === "string" && x.trim().toLowerCase() === email)).slice(0, 5);
       if (miens.length) {
@@ -297,10 +299,9 @@ Deno.serve(async (req) => {
       if (!l?.length) return b.action === "suivi" ? json({ demandes: [] }) : json({ erreur: "Cette discussion n'existe plus." }, 404);
       if (b.action === "suivi_ecrire") {
         const texte = String(b.texte ?? "").trim().slice(0, 1000); if (!texte) return json({ erreur: "Écrivez un message." }, 400);
-        const { count } = await db.from("echanges").select("id", { count: "exact", head: true }).eq("message_id", l[0].id).eq("de", "client").gte("created_at", new Date(Date.now() - 86400000).toISOString());
-        if ((count ?? 0) >= 40) return json({ erreur: "Trop de messages aujourd'hui. Réessayez demain." }, 429);
-        const { data: e } = await db.from("echanges").insert({ message_id: l[0].id, de: "client", texte }).select("id").single().throwOnError();
-        ensuite(async () => { if (!(await dejaPrevenu(l[0].id, "client", e!.id))) await sonnePatron(p.id, l[0].type, l[0].champs, texte, await ipHash(req)); });
+        const { data: e, error: ee } = await db.rpc("place_echange", { p_message: l[0].id, p_de: "client", p_texte: texte, p_max: 40 }); if (ee) throw ee;
+        if (!e) return json({ erreur: "Trop de messages aujourd'hui. Réessayez demain." }, 429);
+        ensuite(async () => { if (!(await dejaPrevenu(l[0].id, "client", e))) await sonnePatron(p.id, l[0].type, l[0].champs, texte, await connexionDe(req)); });
         // Demande mise à la corbeille : la réponse du client la fait revenir, dans le même état (annulée reste annulée)
         await db.from("messages").update({ supprime_le: null, lu: false }).eq("id", l[0].id).not("supprime_le", "is", null).throwOnError();
         return json({ ok: true });
@@ -387,9 +388,9 @@ Deno.serve(async (req) => {
         const texte = String(b.texte ?? "").trim().slice(0, 1000); if (!texte) return json({ erreur: "Écrivez un message." }, 400);
         const { data: m } = await db.from("messages").select("id").eq("id", Number(b.message) || 0).in("project_id", ids).maybeSingle();
         if (!m) return json({ erreur: "Message introuvable." }, 404);
-        const { count } = await db.from("echanges").select("id", { count: "exact", head: true }).eq("message_id", m.id).eq("de", "patron").gte("created_at", new Date(Date.now() - 86400000).toISOString());
-        if ((count ?? 0) >= 100) return json({ erreur: "Trop de messages aujourd'hui dans cette discussion." }, 429);
-        const { data: e } = await db.from("echanges").insert({ message_id: m.id, de: "patron", texte }).select("id,de,texte,lu,created_at").single().throwOnError();
+        const { data: n, error: ee } = await db.rpc("place_echange", { p_message: m.id, p_de: "patron", p_texte: texte, p_max: 100 }); if (ee) throw ee;
+        if (!n) return json({ erreur: "Trop de messages aujourd'hui dans cette discussion." }, 429);
+        const { data: e } = await db.from("echanges").select("id,de,texte,lu,created_at").eq("id", n).single().throwOnError();
         if (b.sans_mail !== true) ensuite(async () => { if (!(await dejaPrevenu(m.id, "patron", e!.id))) await sonneClient(m.id, texte); });
         return json({ ok: true, echange: e });
       }

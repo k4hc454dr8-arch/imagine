@@ -502,4 +502,65 @@ test("G11 · Une remise incomplète dit ce qui manque", async () => {
 
 test("G12 · Le programme de Mélodie n'est jamais dans ce dépôt", async () => { let la = true; try { await Deno.stat(SOURCE + "/supabase/functions/melodie"); } catch { la = false; } vraiQue(!la, "supabase/functions/melodie doit rester absent : l'ancienne version effacerait la bonne"); });
 
+// ─── Troisième audit (28/12/2026) : limites contournées, adresses, délais, caractère interdit ───
+const enMemeTemps = <T>(n: number, f: (i: number) => Promise<T>) => Promise.all(Array.from({ length: n }, (_, i) => f(i)));
+// deno-lint-ignore no-explicit-any
+const nb = (l: any[], s: number) => l.filter((x) => x.statut === s).length;
+test("I1 · 100 mots de passe au même instant : 10 au plus sont vérifiés", async () => {
+  const p = await projet(await personne()), D = (op: string, mdp: string, ip = "7.7.7.7") => appel("donnees", { slug: p.slug, op, pseudo: "Karim", mdp }, undefined, ip);
+  vraiQue((await D("inscrire", "motdepasse1", "8.8.8.8")).jeton, "le compte se crée");
+  const l = await enMemeTemps(100, () => D("entrer", "mauvais-mot")); vraiQue(nb(l, 401) === 10 && nb(l, 429) === 90, "10 essais, pas plus", [nb(l, 401), nb(l, 429)]);
+  vraiQue((await D("entrer", "motdepasse1", "8.8.8.8")).jeton, "le vrai membre entre depuis chez lui"); for (let i = 0; i < 12; i++) vraiQue((await D("entrer", "motdepasse1", "8.8.8.8")).jeton, "un bon mot de passe ne compte jamais comme un essai");
+  vraiQue(nb(await enMemeTemps(30, (i) => appel("donnees", { slug: p.slug, op: "inscrire", pseudo: "robot" + i, mdp: "motdepasse1" }, undefined, "7.7.7.8")), 200) === 8, "8 comptes par jour et par connexion");
+});
+test("I2 · Une box en IPv6 ne se fait pas passer pour beaucoup d'appareils", async () => {
+  const p = await projet(await personne()), l = await enMemeTemps(40, (i) => appel("donnees", { slug: p.slug, op: "entrer", pseudo: "Karim", mdp: "mauvais-mot" }, undefined, `2a01:cb00:12:34${(i % 16).toString(16)}0:${i}::${i}`)); vraiQue(nb(l, 401) === 10, "une seule box, 10 essais", nb(l, 401));
+  const { box, connexionDe } = await import(`file://${SOURCE}/supabase/functions/publier/commun.ts`); vraiQue(box("2a01:cb00:12:3401::1") === box("2a01:cb00:12:34ff:1:2:3:4") && box("2a01:cb00:12:3401::1") !== box("2a01:cb00:12:3501::1") && box("::ffff:1.2.3.4") === "1.2.3.4" && box("2a01:1::") === box("2a01:0001:0:0:5::9"), "même début = même box");
+  const h = (o: HeadersInit) => connexionDe(new Request("http://x", { headers: o })); vraiQue(await h({ "cf-connecting-ip": "9.9.9.9", "x-forwarded-for": "1.1.1.1" }) === await h({ "x-forwarded-for": "9.9.9.9" }), "une fausse adresse écrite par le visiteur ne compte pas");
+});
+test("I3 · Partage : codes devinés et places limitées, même au même instant", async () => {
+  const p = await projet(await personne()), P = (o: unknown, ip: string) => appel("partage", { slug: p.slug, ...o as object }, undefined, ip), l = await enMemeTemps(60, () => P({ op: "rejoindre", code: "ABCDEFGH" }, "6.6.6.6")); vraiQue(nb(l, 404) === 10 && nb(l, 429) === 50, "10 codes essayés au plus", [nb(l, 404), nb(l, 429)]);
+  vraiQue(nb(await enMemeTemps(30, () => P({ op: "creer", etat: {} }, "6.6.6.7")), 200) === 10, "10 partages créés par jour"); const { r } = await P({ op: "creer", etat: { l: [1] } }, "6.6.6.8");
+  const m = await enMemeTemps(50, (i) => P({ op: "rejoindre", code: r.code }, "10.0.0." + i)); vraiQue(nb(m, 200) === 29 && nb(m, 409) === 21, "30 téléphones au plus dans un partage", [nb(m, 200), nb(m, 409)]); vraiQue(m.find((x) => x.r)!.r.etat.l[0] === 1, "et ils voient la liste");
+});
+test("I4 · Une connexion ne remplit pas l'agenda en envoyant tout d'un coup", async () => {
+  const p = await projet(await personne()), l = await enMemeTemps(20, (i) => appel("publier", rdv(p.slug, demain(`${8 + (i % 10)}:00`.padStart(5, "0"), 3 + Math.floor(i / 10))))); vraiQue(nb(l, 200) === 6 && nb(l, 429) === 14, "6 rendez-vous par jour, pas 20", l.map((x) => x.statut));
+  vraiQue((await appel("publier", rdv(p.slug, demain("15:00", 6)), undefined, "2.2.2.2")).ok, "un autre client réserve toujours");
+});
+test("I5 · Rafales au même instant : messages, publications, signalements, discussions", async () => {
+  const u = await personne(), p = await projet(u), l = await enMemeTemps(100, (i) => appel("publier", { action: "message", slug: p.slug, type: "contact", champs: { Nom: "x" + i, Message: "a" } })); vraiQue(nb(l, 200) === 60, "60 messages par connexion", nb(l, 200)); vraiQue((await sql`select 1 from messages`).length === 60, "et 60 en base");
+  vraiQue((await appel("publier", commande(p.slug), undefined, "5.5.5.5")).ok, "un vrai client passe");
+  vraiQue(nb(await enMemeTemps(20, () => appel("publier", { action: "signaler", slug: p.slug, motif: "faux site" }, undefined, "4.4.4.4")), 200) === 5, "5 signalements");
+  const { suivi } = await appel("publier", commande(p.slug), undefined, "5.5.5.6"); vraiQue(nb(await enMemeTemps(60, (i) => appel("publier", { action: "suivi_ecrire", slug: p.slug, jeton: suivi, texte: "m" + i })), 200) === 40, "40 messages par discussion");
+  const j = (await appel("donnees", { slug: p.slug, op: "inscrire", pseudo: "Lina", mdp: "motdepasse1" })).jeton, e = await enMemeTemps(50, (i) => appel("donnees", { slug: p.slug, op: "ajouter", jeton: j, collection: "avis", objet: { b: i, a: 1 } })); vraiQue(nb(e, 200) === 20 && nb(e, 429) === 30, "20 publications par minute", [nb(e, 200), nb(e, 429)]); vraiQue(e.find((x) => x.r)!.r.auteur.pseudo === "Lina", "avec leur auteur");
+  const s = await enMemeTemps(20, () => appel("publier", { action: "suivi_retrouver", slug: p.slug, email: "karim@test.fr" }, undefined, "4.4.4.5")); vraiQue(nb(s, 200) === 3, "3 e-mails de suivi par heure", nb(s, 200));
+});
+test("I6 · Employé IA, corrections et codes : comptés un par un", async () => {
+  const u = await personne(), p = await projet(u, { actif_jusqua: new Date(Date.now() - J) }); await sql`insert into employes(projet, actif) values (${p.id}, true)`; faux.ia = () => '{"message":"ok","gestes":[]}';
+  const l = await enMemeTemps(40, () => appel("employe", { action: "parler", id: p.id, fil: [{ de: "moi", t: "Bonjour" }] }, u)); vraiQue(nb(l, 200) === 15 && faux.iaRecu.length === 15, "15 essais offerts, l'IA n'est pas appelée plus", [nb(l, 200), faux.iaRecu.length]);
+  vraiQue((await appel("compte", { action: "changer_mail", email: "neuf@test.fr" }, u)).ok, "le code part"); const c = await enMemeTemps(50, (i) => appel("compte", { action: "valider_mail", code: String(100000 + i) }, u)); vraiQue(nb(c, 400) <= 5 && nb(c, 409) >= 45, "5 codes essayés au plus", [nb(c, 400), nb(c, 409)]);
+  const bon = /(\d{6}) :/.exec(faux.mails.find((m) => /confirmez/.test(m.subject))!.subject)![1]; const [k] = await sql`select changement->>'essais' n from clients where user_id = ${u}`; vraiQue(Number(k.n) <= 5, "au plus 5 essais comptés", k); void bon;
+  vraiQue(nb(await enMemeTemps(15, () => appel("compte", { action: "aide", texte: "Bonjour, aide" }, u)), 200) <= 5, "5 messages d'aide");
+});
+test("I7 · Créations offertes : la limite par connexion tient entre comptes différents", async () => {
+  const u = await enMemeTemps(16, () => personne()), f = async (i: number) => (await sql`select autorise(${u[i]}, 'creer', null, 'meme-box') a`)[0].a; for (let i = 0; i < 8; i++) vraiQue((await f(i)).ok, "les 8 premiers comptes");
+  const l = await enMemeTemps(8, (i) => f(8 + i)); vraiQue(l.filter((x) => x.ok).length === 2, "10 comptes par connexion, pas plus", l.filter((x) => x.ok).length);
+});
+test("I8 · Aucune demande abîmée ne fait tomber un programme", async () => {
+  const u = await personne(), p = await projet(u), Z = "\\u0000", M = "\\ud83d"; // caractère nul, moitié d'émoji
+  for (const f of ["publier", "employe", "compte", "creer", "assistant", "paiement", "domaine", "donnees", "partage", "sauvegarde", "carte", "clips", "images", "voix"]) for (const c of ["", "null", "[]", "5", "{", '"x"', `{"action":"a${Z}","op":"b${M}","id":"${Z}","slug":"${Z}${M}"}`]) for (const q of [undefined, u]) { const r = await appel(f, c, q); vraiQue(r.statut < 500 || (f === "paiement" && r.statut === 503), `${f} reçoit ${c || "rien"}`, r); }
+  const j = (await appel("donnees", { slug: p.slug, op: "inscrire", pseudo: "Lina", mdp: "motdepasse1" })).jeton, r = await appel("donnees", `{"slug":"${p.slug}","op":"ajouter","jeton":"${j}","collection":"avis","objet":{"t":"bon${Z}jour${M}","ga${Z}teau":"🍰"}}`); vraiQue(r.r?.objet.t.startsWith("bonjour") && r.r.objet.gateau === "🍰", "le texte est gardé, nettoyé", r);
+});
+test("I9 · Aucun appel n'attend sans fin, et les outils communs sont les mêmes partout", async () => {
+  const D = `${SOURCE}/supabase/functions`, un = Deno.readTextFileSync(D + "/publier/commun.ts");
+  for (const { name: d } of Deno.readDirSync(D)) { vraiQue(Deno.readTextFileSync(`${D}/${d}/commun.ts`) === un, d + " a une autre copie");
+    for (const { name: f } of Deno.readDirSync(`${D}/${d}`)) { const t = Deno.readTextFileSync(`${D}/${d}/${f}`); if (f === "commun.ts" || f === "affichage.ts") continue; vraiQue(!/x-forwarded-for/.test(t), `${d}/${f} lit l'adresse tout seul`); vraiQue(!/createClient\((?![^;]*limite\()/.test(t.replace(/import .*/g, "")), `${d}/${f} : la base sans délai`);
+      for (const m of t.matchAll(/(?<![\w.] |async )\bfetch\((?!req)/g)) vraiQue(/signal/.test(t.slice(m.index, m.index! + 900)), `${d}/${f} : appel sans délai`, t.slice(m.index, m.index! + 80)); } }
+  const { limite } = await import(`file://${D}/publier/commun.ts`), lent = Deno.serve({ port: 0, onListen: () => {} }, () => new Promise<Response>((f) => setTimeout(() => f(new Response("tard")), 1500))), vrai = globalThis.fetch;
+  try { globalThis.fetch = (a, o) => new Promise((ok, non) => { o?.signal?.addEventListener("abort", () => non(o.signal!.reason)); setTimeout(() => ok(new Response("tard")), 1500); }); const t0 = Date.now(), e = await limite(200)("http://lent").then(() => null, (e: Error) => e.name); vraiQue(e === "TimeoutError" && Date.now() - t0 < 1000, "un service muet est abandonné", e); } finally { globalThis.fetch = vrai; await lent.shutdown(); }
+});
+test("I10 · Les compteurs et l'ancien code famille ne s'appellent pas depuis un téléphone", async () => {
+  const l = await sql`select p.proname n from pg_proc p where p.pronamespace = 'public'::regnamespace and (p.proname like 'place\\_%' or p.proname like 'minimalin\\_%') and (has_function_privilege('anon', p.oid, 'execute') or has_function_privilege('authenticated', p.oid, 'execute'))`; vraiQue(!l.length, "fermées", l);
+});
+
 Deno.test("Fermeture de la base d'essai", { sanitizeOps: false, sanitizeResources: false }, () => sql.end());

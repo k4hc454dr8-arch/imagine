@@ -1,10 +1,11 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { connexionDe, corpsDe, limite } from "./commun.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { appelClaude } from "./ia.ts";
 
 // L'employé du commerçant : il écoute, fait seul ce qui s'annule d'un doigt (annonce, rupture),
 // envoie quand on le lui dit, prépare le reste, et s'occupe seul des commandes si le commerçant l'a permis.
-const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
+const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false }, global: { fetch: limite() } });
 const MODELE = "claude-haiku-5-5"; // on lui parle tous les jours : modèle léger
 const MODELE_SEUL = "claude-sonnet-5-6"; // quand personne ne relit : modèle plus sûr
 const PUBLIER = Deno.env.get("SUPABASE_URL") + "/functions/v1/publier";
@@ -52,6 +53,11 @@ async function demandes(projet: string, voulue = 0): Promise<Msg[]> {
   return l;
 }
 type Reglage = { actif?: boolean | null; seul: boolean; regles: string }; // actif : null = jamais choisi, false = pas d'employé
+// Prend une place AVANT d'agir : des demandes envoyées au même instant ne passent pas ensemble. Rien = plein.
+async function place(h: string, action: string, regle: { par: string; max: number; secondes?: number }, user: string | null, projet: string | null) {
+  const { data, error } = await db.rpc("place_journal", { p_ip: h, p_action: action, p_user: user, p_projet: projet, p_regles: [regle] }); if (error) throw error;
+  return data as number | null;
+}
 async function reglage(projet: string): Promise<Reglage> { const { data } = await db.from("employes").select("actif,seul,regles").eq("projet", projet).maybeSingle(); return data ?? { actif: null, seul: false, regles: "" }; }
 let cle: string | undefined;
 const jeton = async () => cle ??= (await db.from("reglages").select("valeur").eq("cle", "essai_domaine").maybeSingle()).data?.valeur?.jeton;
@@ -234,7 +240,7 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   let du: number | undefined;
   try {
-    const b = await req.json();
+    const b = await corpsDe(req);
     // Chaque minute, s'il y a quelque chose à traiter
     if (b.action === "tour") {
       if (!b.jeton || await jeton() !== b.jeton) return json({ erreur: "Interdit." }, 403);
@@ -280,11 +286,11 @@ Deno.serve(async (req) => {
       const fil = (Array.isArray(b.fil) ? b.fil : []).slice(-10).map((x: { de?: string; t?: string }) => ({ de: x?.de === "ia" ? "ia" : "moi", t: court(x?.t, x?.de === "ia" ? 2500 : 800) })).filter((x: { t: string }) => x.t);
       if (!fil.length || fil.at(-1).de !== "moi") return json({ erreur: "Dites-moi ce que je dois faire." }, 400);
       const { data: d } = await db.rpc("droits", { p_user: u.user.id, p_project: null }), paye = Date.parse(p.actif_jusqua ?? "") > Date.now();
-      const q = db.from("journal").select("id", { count: "exact", head: true }).eq("user_id", u.user.id).eq("action", "employe"), { count } = await (paye ? q.gte("created_at", new Date(Date.now() - 86400000).toISOString()) : q);
-      if (!d?.admin && (count ?? 0) >= (paye ? 60 : 15)) return json({ erreur: paye ? "Vous m'avez beaucoup sollicité aujourd'hui. On reprend demain." : "Les essais offerts avec l'employé sont terminés pour ce compte." }, 429);
       if (paye) { const { data: vide, error: ei } = await db.rpc("ia_epuisee", { p_user: u.user.id }); if (ei) throw ei; if (vide) return json({ erreur: "J'ai beaucoup travaillé ces 30 derniers jours. Vous pouvez toujours changer vos prix et répondre vous-même à vos clients." }, 429); }
-      const h = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("imagine:" + ((req.headers.get("x-forwarded-for") || "").split(",")[0].trim() || "inconnu"))))].map((x) => x.toString(16).padStart(2, "0")).join("");
-      const { data: j } = await db.from("journal").insert({ ip_hash: h, action: "employe", user_id: u.user.id, project_id: p.id }).select("id").single().throwOnError(); du = j!.id;
+      const h = await connexionDe(req);
+      const j = await place(h, "employe", { par: "user", max: d?.admin ? 1_000_000 : paye ? 60 : 15, ...(paye ? { secondes: 86400 } : {}) }, u.user.id, p.id);
+      if (!j) return json({ erreur: paye ? "Vous m'avez beaucoup sollicité aujourd'hui. On reprend demain." : "Les essais offerts avec l'employé sont terminés pour ce compte." }, 429);
+      du = j;
       const [vie, l, reg] = await Promise.all([enCours(p.id), demandes(p.id), reglage(p.id)]), r = await demander(p, fil, vie, l, reg);
       const a = await agir(p, r.gestes, r.f, vie, l, true, reg, fil.at(-1).t, req.headers.get("authorization") || "");
       const [v2, l2] = await Promise.all([enCours(p.id), demandes(p.id)]);

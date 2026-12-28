@@ -1,7 +1,8 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { corpsDe, limite } from "./commun.ts";
 
 // Le compte du client : profil, photo, changement d'e-mail, aide, copie de ses données, suppression.
-const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
+const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false }, global: { fetch: limite() } });
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, "Content-Type": "application/json" } });
 const net = (t: unknown) => String(t ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
@@ -12,10 +13,10 @@ async function courriel(a: string, sujet: string, corps: string, repondre?: stri
   const r = await fetch("https://api.resend.com/emails", { method: "POST", signal: AbortSignal.timeout(15000), headers: { Authorization: "Bearer " + (Deno.env.get("RESEND_KEY") ?? "").trim(), "Content-Type": "application/json" }, body: JSON.stringify({ from: `"Imagine" <imagine@confia-service.fr>`, to: [a], subject: sujet, html, text: corps.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim(), ...(repondre ? { reply_to: repondre } : {}) }) });
   if (!r.ok) throw new Error("Resend " + r.status + " " + (await r.text()).slice(0, 200));
 }
+// Prend une place AVANT d'agir : des demandes envoyées au même instant ne passent pas ensemble. Rien = plein.
 async function quota(cible: string, max: number) {
-  const { count } = await db.from("envois").select("id", { count: "exact", head: true }).eq("cible", cible).gte("created_at", new Date(Date.now() - 86400000).toISOString());
-  if ((count ?? 0) >= max) return false;
-  await db.from("envois").insert({ ip_hash: "compte", cible }).throwOnError(); return true;
+  const { data, error } = await db.rpc("place_envois", { p_ip: "compte", p_cibles: [{ cible, max }] }); if (error) throw error;
+  return !!data;
 }
 async function stripe(methode: string, chemin: string, corps?: Record<string, string>) {
   const r = await fetch("https://api.stripe.com/v1/" + chemin, { method: methode, signal: AbortSignal.timeout(20000), headers: { authorization: "Bearer " + (Deno.env.get("STRIPE_SECRET_KEY") ?? ""), "Stripe-Version": "2024-06-20", ...(corps ? { "content-type": "application/x-www-form-urlencoded" } : {}) }, body: corps ? new URLSearchParams(corps) : undefined });
@@ -28,7 +29,7 @@ type Client = { nom: string | null; telephone: string | null; photo: string | nu
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
-    const b = await req.json(), { data: u } = await db.auth.getUser((req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "") || "x"), user = u?.user;
+    const b = await corpsDe(req), { data: u } = await db.auth.getUser((req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "") || "x"), user = u?.user;
     if (!user?.email) return json({ erreur: "Reconnectez-vous.", connexion: true }, 401);
     await db.from("clients").upsert({ user_id: user.id }, { onConflict: "user_id", ignoreDuplicates: true }).throwOnError();
     const lire = async () => (await db.from("clients").select("nom,telephone,photo,avertir,admin,stripe_client,changement").eq("user_id", user.id).single().throwOnError()).data as Client;
@@ -70,7 +71,9 @@ Deno.serve(async (req) => {
     }
     if (b.action === "valider_mail") {
       const k = c.changement; if (!k || k.fin < Date.now() || k.essais >= 5) return json({ erreur: "Ce code n'est plus valable. Demandez-en un autre." }, 400);
-      await change({ changement: { ...k, essais: k.essais + 1 } });
+      // Compté d'un seul coup : cent codes essayés au même instant n'en font passer qu'un
+      const { data: seul } = await db.from("clients").update({ changement: { ...k, essais: k.essais + 1 } }).eq("user_id", user.id).eq("changement->>code", k.code).eq("changement->>essais", String(k.essais)).select("user_id").throwOnError();
+      if (!seul?.length) return json({ erreur: "Un autre essai est en cours. Réessayez." }, 409);
       if (await empreinte(user.id + String(b.code ?? "").replace(/\D/g, "")) !== k.code) return json({ erreur: "Ce code n'est pas le bon." }, 400);
       const { error } = await db.auth.admin.updateUserById(user.id, { email: k.email, email_confirm: true });
       if (error) return json({ erreur: /already|exist/i.test(error.message) ? "Cette adresse a déjà un compte." : "Impossible de changer l'adresse pour le moment." }, 400);

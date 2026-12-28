@@ -1,11 +1,12 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { corpsDe, limite } from "./commun.ts";
 import { stripe, modeCle } from "./stripe.ts";
 import { pageUnique, vivant } from "./unique.ts";
 import { courriel } from "./courriel.ts";
 import { empreinte, refus } from "./envois.ts";
 
 // Paiement de la mise en ligne (une fois) puis abonnement mensuel, avec Stripe.
-const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
+const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false }, global: { fetch: limite() } });
 const APPLI = "https://k4hc454dr8-arch.github.io/imagine/";
 const TEST_SEULEMENT = true; // sécurité : refuse une clé réelle tant qu'on n'a pas décidé d'ouvrir
 const cors = {
@@ -103,7 +104,7 @@ Deno.serve(async (req) => {
       return new Response("ok");
     }
 
-    const b = await req.json();
+    const b = await corpsDe(req);
     if (b.action === "etat") return json({ pret, mode });
     if (!pret) return json({ erreur: "Le paiement ouvre bientôt. Votre projet et votre adresse sont gardés." }, 503);
     const user = await client(req);

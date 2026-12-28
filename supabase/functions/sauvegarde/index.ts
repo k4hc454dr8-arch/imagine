@@ -1,10 +1,11 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { corpsDe, limite } from "./commun.ts";
 import { courriel } from "./courriel.ts";
 
 // Copie de secours d'Imagine, de Mélodie et de Mini Malin, chaque nuit, dans un dossier privé. L'offre gratuite de Supabase n'en fait aucune.
 // Un fichier par appli, remis seulement si on le demande par son nom. Les clés secrètes ne sont jamais copiées.
 // Ménage selon la date du fichier, toutes les heures : 7 jours, sans exception pour les familles de Mini Malin ; pour Imagine et Mélodie, la dernière copie réussie reste toujours.
-const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
+const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false }, global: { fetch: limite(100000) } });
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { "Content-Type": "application/json" } });
 const DOSSIER = "sauvegardes", JOURS = 7;
 // Dans l'ordre où il faut les remettre : un message a besoin de son projet
@@ -108,7 +109,7 @@ async function remet(nom: string, projet?: string, accident = false) {
 
 Deno.serve(async (req) => {
   try {
-    const b = await req.json().catch(() => ({})), { data } = await db.from("reglages").select("valeur").eq("cle", "essai_domaine").maybeSingle();
+    const b = await corpsDe(req), { data } = await db.from("reglages").select("valeur").eq("cle", "essai_domaine").maybeSingle();
     if (!data?.valeur?.jeton || data.valeur.jeton !== b.jeton) return json({ erreur: "Interdit." }, 403);
     if (b.action === "liste") return json({ copies: (await tous()).filter((n) => NOM.test(n) || ANCIEN.test(n)) });
     if (b.action === "menage") { const r = await menage(); return json({ ok: !r.rates.length, ...r }, r.rates.length ? 500 : 200); }

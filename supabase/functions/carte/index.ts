@@ -1,28 +1,29 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { connexionDe, corpsDe, limite } from "./commun.ts";
 import { encodeHex } from "jsr:@std/encoding@1/hex";
 
 // Carte d'une adresse en France : adresses et plan de l'IGN (service public, gratuit, sans clé), image gardée dans notre stockage.
-const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
+const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false }, global: { fetch: limite() } });
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, "Content-Type": "application/json" } });
 const sha = async (t: string) => encodeHex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t)));
 const simple = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-async function sousQuota(cible: string, max: number) {
-  const { count } = await db.from("envois").select("id", { count: "exact", head: true }).eq("cible", cible).gte("created_at", new Date(Date.now() - 86400000).toISOString());
-  return (count ?? 0) < max;
+// Prend une place AVANT d'agir : des demandes envoyées au même instant ne passent pas ensemble. Rien = plein.
+async function place(cibles: [string, number][], de: string) {
+  const { data, error } = await db.rpc("place_envois", { p_ip: de, p_cibles: cibles.map(([cible, max]) => ({ cible, max })) }); if (error) throw error;
+  return data as number[] | null;
 }
 const L = 560, H = 350, ZOOM = 1.25; // pixels de l'image, mètres au sol par pixel (vers la latitude de la France)
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
-    const b = await req.json(), adresse = String(b.adresse ?? "").replace(/\s+/g, " ").trim().slice(0, 200), cle = simple(adresse), rang = "2 " + cle;
+    const b = await corpsDe(req), adresse = String(b.adresse ?? "").replace(/\s+/g, " ").trim().slice(0, 200), cle = simple(adresse), rang = "2 " + cle;
     if (cle.length < 5) return json({ r: null });
     const { data: connue } = await db.from("cartes").select("resultat").eq("adresse", rang).maybeSingle();
     if (connue) return json({ r: connue.resultat });
-    const ip = "carte:" + (await sha("imagine:" + ((req.headers.get("x-forwarded-for") || "").split(",")[0].trim() || "inconnu"))).slice(0, 32);
-    if (!(await sousQuota(ip, 40)) || !(await sousQuota("cartes", 1500))) return json({ r: null });
-    await db.from("envois").insert([{ ip_hash: "carte", cible: ip }, { ip_hash: "carte", cible: "cartes" }]);
+    const ip = "carte:" + (await connexionDe(req)).slice(0, 32);
+    if (!(await place([[ip, 40], ["cartes", 1500]], "carte"))) return json({ r: null });
     const g = await fetch("https://data.geopf.fr/geocodage/search?" + new URLSearchParams({ q: adresse, limit: "1" }), { signal: AbortSignal.timeout(8000) });
     if (!g.ok) throw new Error("adresse " + g.status);
     const f = (await g.json()).features?.[0], p = f?.properties;

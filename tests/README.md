@@ -1,6 +1,6 @@
 # Tests d'Imagine
 
-Un test par erreur trouvée. A1 à A12 : première série. B1 à B14 : deuxième série.
+Un test par erreur trouvée. A1 à A12 : première série. B1 à B14 : deuxième série. I1 à I10 : limites contournées en rafale, adresses internet, demandes abîmées et délais (28/12/2026).
 
 - `serveur.test.ts` : les vrais programmes du serveur, sur une base d'essai (faux Stripe, OVH, e-mails et IA).
 - `ecrans.py` : les vrais écrans, dans un navigateur, avec un faux serveur.

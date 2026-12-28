@@ -1,7 +1,8 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { connexionDe, corpsDe, limite } from "./commun.ts";
 import { appelClaude, clePresente } from "./ia.ts";
 
-const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { global: { fetch: limite() } });
 const MODEL = "claude-sonnet-5-6";
 
 // Le serveur coupe une fonction après 150 s : on travaille donc par étapes.
@@ -29,11 +30,6 @@ async function consigne(cle: string) {
 
 const CONTINUE = `Ta réponse a été coupée avant la fin. Reprends le fichier exactement à la ligne qui suit la dernière ligne ci-dessus et termine-le jusqu'à </html>. Ne répète rien de ce qui est déjà écrit, n'ajoute aucun commentaire ni bloc de code markdown : ta réponse sera collée directement à la suite.`;
 
-async function ipHash(req: Request) {
-  const ip = (req.headers.get("x-forwarded-for") || "").split(",")[0].trim() || "inconnu";
-  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("imagine:" + ip));
-  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
 
 // La personne connectée (jeton envoyé par l'appli)
 async function client(req: Request) {
@@ -210,7 +206,7 @@ const COLS = "id,owner,edit_token,kind,prompt,html,partiel,versions,travail";
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
-    const b = await req.json();
+    const b = await corpsDe(req);
     const action = b.action;
 
     if (action === "voir") {
@@ -241,14 +237,14 @@ Deno.serve(async (req) => {
       return new Response(etape({ ...p, travail } as Projet), { headers: fluxHeaders });
     }
 
-    const h = await ipHash(req);
+    const h = await connexionDe(req);
     const user = await client(req);
 
     if (action === "creer") {
       const idee = String(b.idee || "").trim();
       const kind = b.kind === "appli" ? "appli" : "site";
       if (idee.length < 10) return json({ erreur: "Décrivez votre projet en une ou deux phrases." }, 400);
-      if (idee.length > 12000) return json({ erreur: "Description trop longue (12 000 caractères max)." }, 400);
+      if (idee.length > 12000) return json({ erreur: "Description trop longue (12 000 caractères max)." }, 400);
       if (!user) return json(CONNEXION, 401);
       const a = await autorise(user.id, "creer", null, h);
       if (!a.ok) return json({ erreur: a.erreur, payer: a.payer }, 402);

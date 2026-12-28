@@ -1,7 +1,8 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { connexionDe, corpsDe, limite } from "./commun.ts";
 
 // Comptes des visiteurs et données partagées des applis mises en ligne.
-const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
+const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false }, global: { fetch: limite() } });
 const cors = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info",
@@ -16,11 +17,12 @@ async function melange(mdp: string, sel: string) {
   const k = await crypto.subtle.importKey("raw", new TextEncoder().encode(mdp), "PBKDF2", false, ["deriveBits"]);
   return hex(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: new TextEncoder().encode(sel), iterations: 210000 }, k, 256));
 }
-const il_y_a = (min: number) => new Date(Date.now() - min * 60000).toISOString();
-async function trop(h: string, action: string, max: number, minutes: number) {
-  const { count } = await db.from("journal").select("id", { count: "exact", head: true }).eq("ip_hash", h).eq("action", action).gte("created_at", il_y_a(minutes));
-  return (count ?? 0) >= max;
+// Prend une place AVANT d'agir : des demandes envoyées au même instant ne passent pas ensemble. Rien = plein.
+async function place(h: string, action: string, max: number, minutes: number, projet: string) {
+  const { data, error } = await db.rpc("place_journal", { p_ip: h, p_action: action, p_projet: projet, p_regles: [{ par: "ip", max, secondes: minutes * 60 }] }); if (error) throw error;
+  return data as number | null;
 }
+const rends = (n: number | null) => db.from("journal").delete().eq("id", n ?? 0).then(() => {}, () => {});
 const COLL = /^[a-z0-9_]{1,40}$/;
 type Ligne = { id: number; contenu: unknown; prive: boolean; created_at: string; auteur: string; visiteurs: { pseudo: string } | null; reactions: { type: string; visiteur_id: string }[] };
 const montre = (l: Ligne, moi: string | null) => {
@@ -33,7 +35,7 @@ const CH = "id,contenu,prive,created_at,auteur,visiteurs!elements_auteur_fkey(ps
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
-    const b = await req.json(), op = String(b.op || "");
+    const b = await corpsDe(req), op = String(b.op || "");
 
     // Le propriétaire surveille ce que les visiteurs publient dans son appli
     if (op === "admin_lister" || op === "admin_supprimer" || op === "admin_bloquer") {
@@ -70,25 +72,26 @@ Deno.serve(async (req) => {
     if (op === "sortir") { if (jh) await db.from("visiteur_sessions").delete().eq("jeton_hash", jh); return json({ r: null }); }
 
     if (op === "inscrire" || op === "entrer") {
-      const pseudo = String(b.pseudo || "").trim().replace(/\s+/g, " "), mdp = String(b.mdp || ""), h = await sha("imagine:" + ((req.headers.get("x-forwarded-for") || "").split(",")[0].trim() || "inconnu"));
+      const pseudo = String(b.pseudo || "").trim().replace(/\s+/g, " "), mdp = String(b.mdp || ""), h = await connexionDe(req);
       if (!/^[\p{L}\p{N}_. -]{3,24}$/u.test(pseudo)) return non("Le pseudo doit faire 3 à 24 caractères, sans symbole spécial.");
       if (mdp.length < 8 || mdp.length > 100) return non("Le mot de passe doit faire au moins 8 caractères.");
       const motif = pseudo.replace(/[\\%_]/g, "\\$&");
       const { data: v } = await db.from("visiteurs").select("id,pseudo,sel,mdp,bloque").eq("project_id", site.id).ilike("pseudo", motif).maybeSingle();
       let id: string, nom: string;
       if (op === "inscrire") {
-        if (await trop(h, "inscrire", 8, 1440)) return non("Trop de comptes créés aujourd'hui depuis cette connexion.", 429);
         if (v) return non("Ce pseudo est déjà pris.", 409);
+        const pris = await place(h, "inscrire", 8, 1440, site.id); if (!pris) return non("Trop de comptes créés aujourd'hui depuis cette connexion.", 429);
         const sel = hasard(16);
         const { data: n, error } = await db.from("visiteurs").insert({ project_id: site.id, pseudo, sel, mdp: await melange(mdp, sel) }).select("id").single();
+        if (error) await rends(pris);
         if (error?.code === "23505") return non("Ce pseudo est déjà pris.", 409);
         if (error) throw error;
-        await db.from("journal").insert({ ip_hash: h, action: "inscrire", project_id: site.id });
         id = n.id; nom = pseudo;
       } else {
-        if (await trop(h, "echec", 10, 15)) return non("Trop d'essais. Réessayez dans 15 minutes.", 429);
+        const essai = await place(h, "echec", 10, 15, site.id); if (!essai) return non("Trop d'essais. Réessayez dans 15 minutes.", 429);
         const bon = v && !v.bloque && (await melange(mdp, v.sel)) === v.mdp;
-        if (!bon) { await db.from("journal").insert({ ip_hash: h, action: "echec", project_id: site.id }); return non("Pseudo ou mot de passe incorrect.", 401); }
+        if (!bon) return non("Pseudo ou mot de passe incorrect.", 401);
+        await rends(essai); // bon mot de passe : cet essai ne compte pas
         id = v.id; nom = v.pseudo;
       }
       const t = hasard(32);
@@ -119,13 +122,10 @@ Deno.serve(async (req) => {
     }
     if (op === "ajouter") {
       if (!COLL.test(b.collection || "")) return non("Nom de collection invalide.");
-      const { count: jour } = await db.from("elements").select("id", { count: "exact", head: true }).eq("auteur", moi.id).gte("created_at", il_y_a(1440));
-      const { count: minute } = await db.from("elements").select("id", { count: "exact", head: true }).eq("auteur", moi.id).gte("created_at", il_y_a(1));
-      const { count: tot } = await db.from("elements").select("id", { count: "exact", head: true }).eq("project_id", site.id);
-      if ((jour ?? 0) >= 300 || (minute ?? 0) >= 20) return non("Vous publiez trop vite. Faites une petite pause.", 429);
-      if ((tot ?? 0) >= 10000) return non("Cette appli a atteint sa limite de données.", 429);
-      const { data, error } = await db.from("elements").insert({ project_id: site.id, collection: b.collection, auteur: moi.id, contenu: objet, prive: !!b.options?.prive }).select(CH).single();
-      if (error) throw error;
+      const { data: n, error: e1 } = await db.rpc("place_element", { p_projet: site.id, p_auteur: moi.id, p_collection: b.collection, p_contenu: objet, p_prive: !!b.options?.prive }); if (e1) throw e1;
+      if (n === -1) return non("Vous publiez trop vite. Faites une petite pause.", 429);
+      if (n === -2) return non("Cette appli a atteint sa limite de données.", 429);
+      const { data } = await db.from("elements").select(CH).eq("id", n).single().throwOnError();
       return json({ r: montre(data as unknown as Ligne, moi.id) });
     }
     const n = Number(b.id) || 0;

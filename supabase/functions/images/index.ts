@@ -1,10 +1,11 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { corpsDe, limite } from "./commun.ts";
 import { regarder } from "./regard.ts";
 import { dessiner, empreinte, installer } from "./dessin.ts";
 
 // Banque d'images : remplace les adresses banque://mots-cles écrites par l'IA par de vraies photos Pixabay,
 // copiées dans notre stockage (Pixabay interdit d'afficher ses images directement depuis son site).
-const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
+const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false }, global: { fetch: limite() } });
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, "Content-Type": "application/json" } });
 const UUID = /^[0-9a-f-]{36}$/i, DESSIN = /creation:\/\/([a-z0-9][a-z0-9_%+-]*)(?:\/(?:paysage|portrait))?/gi, DESSINS_MAX = 5, MOTIF = /banque:\/\/([a-z0-9][a-z0-9_%+-]*)(?:\/(paysage|portrait))?/gi, MAX = 16;
@@ -33,7 +34,7 @@ async function trouver(q: string, sens: string) {
 // Grande taille (1280) pour les bandeaux en paysage, légère (640) pour le reste
 async function copier(p: Photo, large: boolean) {
   const chemin = `banque/${p.id}${large ? "-g" : ""}.jpg`, adresse = db.storage.from("photos").getPublicUrl(chemin).data.publicUrl;
-  const t = await fetch(adresse, { method: "HEAD" }); if (t.ok) return adresse;
+  const t = await fetch(adresse, { method: "HEAD", signal: AbortSignal.timeout(8000) }); if (t.ok) return adresse;
   const r = await fetch(large ? p.grande : p.url, { signal: AbortSignal.timeout(15000) });
   if (!r.ok || !(r.headers.get("content-type") ?? "").startsWith("image/")) throw new Error("Image " + r.status);
   const { error } = await db.storage.from("photos").upload(chemin, await r.arrayBuffer(), { contentType: "image/jpeg", upsert: true, cacheControl: "31536000" });
@@ -41,10 +42,12 @@ async function copier(p: Photo, large: boolean) {
   return adresse;
 }
 const lisible = (t: string) => decodeURIComponent(t.replace(/%(?![0-9a-f]{2})/gi, "")).toLowerCase().replace(/[-_+\s]+/g, " ").trim();
-async function sousQuota(cible: string, max: number) {
-  const { count } = await db.from("envois").select("id", { count: "exact", head: true }).eq("cible", cible).gte("created_at", new Date(Date.now() - 86400000).toISOString());
-  return (count ?? 0) < max;
+// Prend une place AVANT d'agir : des demandes envoyées au même instant ne passent pas ensemble. Rien = plein.
+async function place(cibles: [string, number][], de: string) {
+  const { data, error } = await db.rpc("place_envois", { p_ip: de, p_cibles: cibles.map(([cible, max]) => ({ cible, max })) }); if (error) throw error;
+  return data as number[] | null;
 }
+const rends = (ids: number[]) => db.from("envois").delete().in("id", ids).then(() => {}, () => {}); // dessin raté : il ne compte pas
 // creation://mots : image créée par l'IA, gardée dans notre stockage
 async function creer(html: string, projet: string) {
   const liste = [...new Map([...html.matchAll(DESSIN)].map((m) => [m[0], m[1]])).entries()];
@@ -53,15 +56,14 @@ async function creer(html: string, projet: string) {
   const table = new Map<string, string>(); let faits = 0;
   await Promise.all(liste.map(async ([brut, m], i) => {
     const mots = lisible(m), chemin = `creation/${await empreinte(projet + "|" + mots)}.jpg`, adresse = db.storage.from("photos").getPublicUrl(chemin).data.publicUrl;
-    if ((await fetch(adresse, { method: "HEAD" })).ok) { table.set(brut, adresse); return; }
-    if (i >= DESSINS_MAX || !r || !(await sousQuota("dessin:" + projet, 15)) || !(await sousQuota("dessins", 110))) { table.set(brut, VIDE); return; }
+    if ((await fetch(adresse, { method: "HEAD", signal: AbortSignal.timeout(8000) })).ok) { table.set(brut, adresse); return; }
+    const du = i < DESSINS_MAX && r ? await place([["dessin:" + projet, 15], ["dessins", 110]], "dessin") : null; if (!du) { table.set(brut, VIDE); return; }
     try {
-      const im = await dessiner(r.valeur, mots);
+      const im = await dessiner(r!.valeur, mots);
       const { error } = await db.storage.from("photos").upload(chemin, im, { contentType: "image/jpeg", upsert: true, cacheControl: "31536000" }); if (error) throw error;
-      await db.from("envois").insert([{ ip_hash: "dessin", cible: "dessin:" + projet }, { ip_hash: "dessin", cible: "dessins" }]);
       await db.from("dessins").upsert({ chemin, projet: projet, mots });
       table.set(brut, adresse); faits++;
-    } catch (e) { console.error(mots, (e as Error).message); if (/NSFW|4006|limit|neurons|flagged/i.test((e as Error).message)) table.set(brut, VIDE); }
+    } catch (e) { await rends(du); console.error(mots, (e as Error).message); if (/NSFW|4006|limit|neurons|flagged/i.test((e as Error).message)) table.set(brut, VIDE); }
   }));
   return { html: html.replace(DESSIN, (m) => table.get(m) ?? m), faits };
 }
@@ -109,7 +111,7 @@ async function remplir(html: string, projet: string | null = null) {
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
-    const b = await req.json();
+    const b = await corpsDe(req);
     if (b.action === "essai") {
       const { data } = await db.from("reglages").select("valeur").eq("cle", "essai_domaine").maybeSingle();
       if (!data?.valeur?.jeton || data.valeur.jeton !== b.jeton) return json({ erreur: "Interdit." }, 403);
@@ -122,8 +124,7 @@ Deno.serve(async (req) => {
     if (b.action === "vignettes") {
       const { data: u } = await db.auth.getUser((req.headers.get("authorization") || "").replace(/^Bearer\s+/i, ""));
       if (!u.user) return json({ erreur: "Connectez-vous pour continuer.", connexion: true }, 401);
-      if (!(await sousQuota("vign:" + u.user.id, 30))) return json({ photos: [] });
-      await db.from("envois").insert({ ip_hash: "photos", cible: "vign:" + u.user.id });
+      if (!(await place([["vign:" + u.user.id, 30]], "photos"))) return json({ photos: [] });
       const mots = (Array.isArray(b.mots) ? b.mots : []).slice(0, 3).map((m: unknown) => String(m).toLowerCase().replace(/[^a-z ]/g, " ").trim().slice(0, 60)), pris = new Set<number>(), photos: string[] = [];
       for (const m of mots) { const l = m ? await trouver(m, "").catch(() => []) : [], p = l.find((h) => !pris.has(h.id)); if (p) pris.add(p.id); photos.push(p ? p.petite ?? p.url : ""); }
       return json({ photos });
@@ -140,8 +141,7 @@ Deno.serve(async (req) => {
       if (b.action === "chercher") {
         const q = String(b.q ?? "").toLowerCase().replace(/[^\p{L}\p{N} '-]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 80);
         if (q.length < 2) return json({ erreur: "Écrivez ce que vous cherchez." }, 400);
-        if (!(await sousQuota("photos:" + p.id, 150))) return json({ erreur: "Beaucoup de recherches aujourd'hui. Réessayez demain." }, 429);
-        await db.from("envois").insert({ ip_hash: "photos", cible: "photos:" + p.id });
+        if (!(await place([["photos:" + p.id, 150]], "photos"))) return json({ erreur: "Beaucoup de recherches aujourd'hui. Réessayez demain." }, 429);
         return json({ q, photos: (await chercher(q, "", "fr")).slice(0, 18).map((x) => ({ id: x.id, petite: x.petite })) });
       }
       const actuelle = String(b.adresse ?? "");
@@ -149,15 +149,14 @@ Deno.serve(async (req) => {
       if (b.action === "proposer") {
         const { data: d } = await db.from("dessins").select("mots").eq("chemin", actuelle.slice(RACINE.length)).eq("projet", p.id).maybeSingle(), { data: r } = await db.from("reglages").select("valeur").eq("cle", "dessins").maybeSingle();
         if (!d || !r) return json({ erreur: "Ce dessin ne peut pas être refait. Demandez-en un autre dans la discussion." }, 409);
-        if (!(await sousQuota("dessin:" + p.id, 15)) || !(await sousQuota("dessins", 108))) return json({ erreur: "Plus de nouveaux dessins pour aujourd'hui. Réessayez demain." }, 429);
-        const l = await Promise.all([0, 1, 2].map(async () => {
+        const du = (await Promise.all([0, 1, 2].map(() => place([["dessin:" + p.id, 15], ["dessins", 110]], "dessin")))).filter((x) => x !== null); if (!du.length) return json({ erreur: "Plus de nouveaux dessins pour aujourd'hui. Réessayez demain." }, 429);
+        const l = await Promise.all(du.map(async (mien) => {
           try {
             const chemin = `creation/${(await empreinte(crypto.randomUUID()))}.jpg`, { error } = await db.storage.from("photos").upload(chemin, await dessiner(r.valeur, d.mots), { contentType: "image/jpeg", cacheControl: "31536000" });
             if (error) throw error;
             await db.from("dessins").insert({ chemin, projet: p.id, mots: d.mots }).throwOnError();
-            await db.from("envois").insert([{ ip_hash: "dessin", cible: "dessin:" + p.id }, { ip_hash: "dessin", cible: "dessins" }]);
             return RACINE + chemin;
-          } catch (e) { console.error("proposer", (e as Error).message); return null; }
+          } catch (e) { await rends(mien); console.error("proposer", (e as Error).message); return null; }
         }));
         const ok = l.filter(Boolean);
         return ok.length ? json({ dessins: ok }) : json({ erreur: "Le dessinateur ne répond pas, réessayez dans un instant." }, 502);
