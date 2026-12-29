@@ -171,6 +171,26 @@ def _(p, S):
         glisse(a, 195); assert next(x for x in a.frames if x != a.main_frame).evaluate('scrollY') > 50, 'le site installé ne défile plus'
     finally: SITE = vieux; c.close()
 
+@test('J2 · Glisser le doigt change de rubrique, sauf là où il faut rester')
+def _(p, S):
+    c = p.context.browser.new_context(viewport={'width': 390, 'height': 844}, has_touch=True, is_mobile=True, device_scale_factor=2); c.route('**/*', faux(S)); c.set_default_timeout(8000); q = c.new_page(); connecte(q); q.goto(B + 'index.html?x'); q.wait_for_timeout(900); d = c.new_cdp_session(q); er = []; q.on('pageerror', lambda e: er.append(str(e)))
+    def va(dx, x=None, y=300, dy=0, pas=10, attend=16):
+        x = x if x is not None else (330 if dx < 0 else 60)
+        for k in range(pas + 1): d.send('Input.dispatchTouchEvent', {'type': 'touchMove' if k else 'touchStart', 'touchPoints': [{'x': x + dx * k / pas, 'y': y + dy * k / pas, 'id': 0}]}); q.wait_for_timeout(attend)
+        d.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []}); q.wait_for_timeout(500); return q.evaluate("location.hash.slice(1)+'|'+(document.querySelector('nav.bar [aria-current]')?.dataset.go||'')")
+    pose = lambda h: (q.evaluate('h=>{location.hash=h}', h), q.wait_for_timeout(700))
+    try:
+        for veut in ('projets|projets', 'messages|messages', 'compte|compte', 'compte|compte'): r = va(-200); assert r == veut, ('vers la gauche', veut, r)
+        for veut in ('messages|messages', 'projets|projets', '|creer', '|creer'): r = va(200); assert r == veut, ('vers la droite', veut, r)
+        pose('projets'); n = len(S.appels); r = va(-200, 330, q.locator('.item').first.bounding_box()['y'] + 20); assert r.startswith('messages'), ('parti d\'un projet : on change de rubrique sans l\'ouvrir', r)
+        pose('projets'); assert va(-40).startswith('projets'), 'petit geste'; assert va(-90, dy=300).startswith('projets'), 'geste vers le bas'; assert va(-200, 385).startswith('projets') and va(200, 5).startswith('projets'), 'le bord est au téléphone'; assert va(-200, pas=12, attend=110).startswith('projets'), 'geste lent'
+        for h in ('p/' + PID, 'compte/profil', 'legal/cgv', 'baguette'): pose(h); assert va(-200).startswith(q.evaluate('location.hash.slice(1)')) and q.evaluate('location.hash.slice(1)') == h, ('on doit rester', h, q.evaluate('location.hash')); va(200); assert q.evaluate('location.hash.slice(1)') == h, ('on doit rester', h)
+        pose('messages'); q.locator('.msg').first.wait_for(); q.evaluate("()=>{const t=document.createElement('textarea');t.id='essai';document.querySelector('#view').append(t);t.value='Bonjour'}"); assert va(-200).startswith('messages'), 'texte pas envoyé'; q.evaluate("document.querySelector('#essai').value=''"); q.evaluate("()=>{const g=document.createElement('dialog');g.id='g';document.body.append(g);g.showModal()}"); assert va(-200).startswith('messages'), 'fenêtre ouverte'; q.evaluate("document.querySelector('#g').remove()"); assert va(-200).startswith('compte'), 'puis on peut repartir'
+        pose('projets'); q.evaluate("()=>{const r=document.createElement('div');r.id='r';r.style='overflow-x:auto;display:flex';r.innerHTML='<div style=\"flex:none;width:900px;height:120px\">x</div>';document.querySelector('#view').prepend(r)}"); y = q.locator('#r').bounding_box()['y'] + 50; assert va(-200, y=y).startswith('projets') and q.evaluate("document.querySelector('#r').scrollLeft") > 50, 'une rangée garde son défilement'
+        pose('messages'); q.locator('.msg').first.wait_for(); q.locator('.ecrire textarea').first.scroll_into_view_if_needed(); q.locator('.ecrire textarea').first.focus(); q.wait_for_timeout(600); b = q.locator('.ecrire textarea').first.bounding_box(); r = va(-200, min(330, b['x'] + b['width'] - 10), b['y'] + 10); assert r.startswith('messages'), ('on écrit dans ce champ', r, b, q.evaluate('document.activeElement.className'))
+        assert not er, er; assert q.evaluate('document.documentElement.scrollWidth') <= 390, 'la page déborde'
+    finally: c.close()
+
 rates = 0
 with sync_playwright() as pw:
     nav = pw.chromium.launch()

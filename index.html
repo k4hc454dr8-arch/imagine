@@ -52,6 +52,7 @@ textarea:focus,input:focus{outline:none}
 .how p.t{margin:0 0 12px;font-size:13px;font-weight:600;color:var(--muted)}
 .stp{display:flex;gap:12px;align-items:center;margin-bottom:10px;font-size:14px}
 .num{width:28px;height:28px;flex:none;border-radius:14px;background:var(--stepBg);color:var(--accentText);font-size:13px;font-weight:700;display:flex;align-items:center;justify-content:center}
+.wrap,nav.bar{touch-action:pan-y}#view.versg{animation:versg .22s ease-out}#view.versd{animation:versd .22s ease-out}@keyframes versg{from{transform:translateX(38%);opacity:.2}}@keyframes versd{from{transform:translateX(-38%);opacity:.2}}.wrap{overflow-x:clip}@media(prefers-reduced-motion:reduce){#view.versg,#view.versd{animation:none}}
 nav.bar{position:fixed;left:0;right:0;bottom:0;background:var(--bg);border-top:1px solid var(--border);display:grid;grid-template-columns:repeat(4,1fr);padding:8px 8px calc(10px + env(safe-area-inset-bottom));z-index:5}
 nav.bar button{height:52px;border:none;background:transparent;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:11px;font-weight:500;color:var(--faint)}
 nav.bar button[aria-current=page]{font-weight:700;color:var(--accentText)}
@@ -1703,7 +1704,32 @@ function route() {
 }
 document.querySelectorAll("nav.bar button").forEach((b) => b.onclick = () => (location.hash = b.dataset.go === "creer" ? "" : "#" + b.dataset.go));
 $("#home").onclick = (e) => { e.preventDefault(); location.hash = ""; };
-addEventListener("hashchange", () => passage(() => { route(); scrollTo(0, 0); }));
+let sens = "";
+addEventListener("hashchange", () => {
+  const s = sens, va = () => { route(); scrollTo(0, 0); }; sens = ""; if (!s) return passage(va);
+  va(); const v = $("#view"); v.classList.remove("versg", "versd"); void v.offsetWidth; v.classList.add(s); v.onanimationend = (e) => { if (e.target === v) v.classList.remove(s); };
+});
+/* Glisser le doigt d'un côté à l'autre : on passe à la rubrique voisine, comme dans une vraie appli.
+   Seulement sur les quatre rubriques. On reste sur place dans un projet, un réglage, une création ou un paiement en cours, une fenêtre ouverte, une dictée, ou un texte pas envoyé. */
+const RUBRIQUES = ["", "projets", "messages", "compte"];
+const resteIci = () => !!$("dialog[open]") || !!$(".pense") || !!$("[data-fixe]") || !!$(".mic.on") || !!$("#view button.go:disabled") && !!$("#view .travail") || [...document.querySelectorAll("#view input,#view textarea")].some((x) => !/checkbox|radio|hidden/.test(x.type) && x.value !== x.defaultValue && x.id !== "idee");
+const defile = (x) => { for (; x && x.id !== "view"; x = x.parentElement) if (x.scrollWidth > x.clientWidth + 2 && /auto|scroll/.test(getComputedStyle(x).overflowX)) return true; return false; };
+const ecrit = (x) => !!x && !/checkbox|radio|file/.test(x.type) && (x === document.activeElement || !!x.value); // un champ vide où l'on n'écrit pas ne gêne pas
+let glisse = null;
+addEventListener("touchstart", (e) => {
+  const t = e.touches[0], i = RUBRIQUES.indexOf(location.hash.slice(1));
+  // Le bord de l'écran est laissé au téléphone (retour en arrière) ; un champ en cours, une rangée qui défile ou un aperçu gardent leur geste
+  glisse = e.touches.length > 1 || i < 0 || t.clientX < 22 || t.clientX > innerWidth - 22 || !e.target.closest?.(".wrap") || e.target.closest("iframe,video,input[type=range]") || ecrit(e.target.closest("input,textarea")) || defile(e.target) || resteIci() ? null : { i, x: t.clientX, y: t.clientY, quand: e.timeStamp };
+}, { passive: true });
+addEventListener("touchmove", (e) => { if (!glisse) return; const t = e.touches[0]; if (e.touches.length > 1 || !glisse.sur && Math.abs(t.clientY - glisse.y) > 12 && Math.abs(t.clientY - glisse.y) > Math.abs(t.clientX - glisse.x)) glisse = null; else if (Math.abs(t.clientX - glisse.x) > 14) glisse.sur = true; }, { passive: true });
+addEventListener("touchcancel", () => (glisse = null));
+addEventListener("touchend", (e) => {
+  const g = glisse, t = e.changedTouches[0]; glisse = null; if (!g?.sur) return;
+  if (e.cancelable) e.preventDefault(); // un glissement n'appuie pas sur le bouton d'où il part
+  const dx = t.clientX - g.x, dy = t.clientY - g.y, n = g.i + (dx < 0 ? 1 : -1);
+  if (Math.abs(dx) < 60 || Math.abs(dx) < 1.8 * Math.abs(dy) || e.timeStamp - g.quand > 800 || !(n in RUBRIQUES) || String(getSelection()) || resteIci()) return;
+  sens = dx < 0 ? "versg" : "versd"; location.hash = RUBRIQUES[n];
+}, { passive: false });
 compter(); monVisage();
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { compter(); nouvelleVersion(); } });
 // Une nouvelle version d'Imagine est en ligne ? On la charge toute seule, sans couper une création ni un texte en cours
@@ -1741,7 +1767,7 @@ const par = new URLSearchParams(location.search), session = par.get("paiement"),
 if (session || projet) history.replaceState(null, "", location.pathname + (projet && /^[0-9a-f-]{36}$/i.test(projet) ? "#p/" + projet : "#projets"));
 async function retourPaiement() {
   tour++; const v = tour;
-  $("#view").innerHTML = '<div class="top"><p class="kicker">Paiement</p><h1 style="font-size:28px">Je vérifie votre paiement…</h1></div><p class="note" role="status">Quelques secondes.</p>';
+  $("#view").innerHTML = '<div class="top" data-fixe><p class="kicker">Paiement</p><h1 style="font-size:28px">Je vérifie votre paiement…</h1></div><p class="note" role="status">Quelques secondes.</p>';
   for (let i = 0; i < 6; i++) {
     try { const d = await caisse({ action: "verifier", session }); if (d.paye) { await synchro().catch(() => {}); toast(d.attente ? "Paiement reçu. Il reste à toucher « Mettre en ligne » : votre site a changé depuis sa vérification." : "Merci ! C'est en ligne."); location.hash = "#p/" + d.projet; return; } } catch (e) { if (e.final && !/réessayez/.test(e.message)) break; }
     await pause(2500); if (v !== tour) return;
